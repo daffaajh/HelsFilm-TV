@@ -101,9 +101,9 @@ private val TvDetailButtonStyle =
     EditorialType.headlineSm.copy(fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Black)
 
 /**
- * Netflix/Disney-style 10-foot detail page for MovieBox and Internet Archive
- * titles. State and business logic stay in the caller; this composable only
- * renders and reports the user's intent.
+ * Netflix/Disney-style 10-foot detail page for films and series. State and
+ * business logic stay in the caller; this composable only renders and reports
+ * the user's intent.
  *
  * Remote model:
  * - Initial focus lands on the orange "Tonton" pill ([TvRequestInitialFocus]).
@@ -177,17 +177,7 @@ internal fun TvDetailContent(
                     }
                     if (serverCount > 1) add("$serverCount server")
                 }
-                val eyebrow = buildString {
-                    append(if (isSeries) "SERIES" else "FILM")
-                    append(" · ")
-                    append(
-                        when (movie.provider) {
-                            Provider.MovieBox -> "MOVIEBOX"
-                            Provider.AniFam -> "ANIFAM"
-                            Provider.Archive -> "INTERNET ARCHIVE"
-                        },
-                    )
-                }
+                val eyebrow = if (isSeries) "SERIES" else "FILM"
                 val hasSelectedProgress = if (isSeries && episodeCount > 0) {
                     WatchHistory.resumeFor(movie.id, activeSeason, selectedEpisode) != null
                 } else {
@@ -500,7 +490,7 @@ internal fun TvAniFamDetailContent(
                                     .border(1.dp, TvCinemaCrimson.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                             ) {
-                                Text(text = "ANIME · ANIFAM", style = TvDetailEyebrowStyle, color = TvFocusWhite)
+                                Text(text = "ANIME", style = TvDetailEyebrowStyle, color = TvFocusWhite)
                             }
                             Spacer(Modifier.height(8.dp))
                             Text(

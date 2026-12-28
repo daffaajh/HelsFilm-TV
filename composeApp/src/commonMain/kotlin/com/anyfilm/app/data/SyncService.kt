@@ -1,5 +1,9 @@
 package com.anyfilm.app.data
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.anyfilm.app.data.backend.BackendHistoryItem
 import com.anyfilm.app.data.backend.SharedBackendClient
@@ -35,6 +39,12 @@ object SyncService {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
     private var running = false
+    private val synced = mutableMapOf<String, EntrySignature>()
+
+    /** Live watchlist ids synced from backend; screens can observe [libraryVersion]. */
+    val watchlistIds = mutableStateListOf<String>()
+    var libraryVersion by mutableStateOf(0)
+        private set
 
     /**
      * Starts syncing when the account is logged in; without a session it does
@@ -52,8 +62,9 @@ object SyncService {
             try {
                 // Baseline lives only for this run: a different account may log in
                 // before the next start, so nothing is trusted across runs.
-                val synced = mutableMapOf<String, EntrySignature>()
-                pullHistory(synced)
+                synced.clear()
+                pullHistoryInternal(synced)
+                pullLibraryInternal()
                 pushPending(synced)
                 observeLocalChanges(synced)
             } catch (e: CancellationException) {
@@ -71,20 +82,48 @@ object SyncService {
         running = false
         job?.cancel()
         job = null
+        synced.clear()
+        watchlistIds.clear()
+    }
+
+    /** Triggered by realtime `history_updated` events from other devices. */
+    fun pullHistory() {
+        if (!SharedBackendClient.isLoggedIn) return
+        scope.launch { pullHistoryInternal(synced) }
+    }
+
+    /** Triggered by realtime `library_updated` events from other devices. */
+    fun pullLibrary() {
+        if (!SharedBackendClient.isLoggedIn) return
+        scope.launch { pullLibraryInternal() }
     }
 
     // ── Pull ─────────────────────────────────────────────────────────────────
 
-    private suspend fun pullHistory(synced: MutableMap<String, EntrySignature>) {
+    private suspend fun pullHistoryInternal(syncedMap: MutableMap<String, EntrySignature>) {
         try {
             val remote = SharedBackendClient.getHistory(limit = PAGE_SIZE, offset = 0)
             // Mark before merging so the merge itself is never pushed back.
-            for (item in remote) synced[item.key] = item.signature()
+            for (item in remote) syncedMap[item.key] = item.signature()
             WatchHistory.mergeRemote(remote.map { it.toWatchEntry() })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             println("SyncService: pull watch history failed: ${e.message}")
+        }
+    }
+
+    private suspend fun pullLibraryInternal() {
+        try {
+            val (watchlist, _) = SharedBackendClient.getLibrary()
+            val ids = watchlist.map { it.id }.filter { it.isNotBlank() }
+            watchlistIds.clear()
+            watchlistIds.addAll(ids)
+            libraryVersion += 1
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            println("SyncService: pull library failed: ${e.message}")
         }
     }
 

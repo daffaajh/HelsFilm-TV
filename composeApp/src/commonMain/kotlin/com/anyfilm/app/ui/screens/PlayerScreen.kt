@@ -197,6 +197,11 @@ fun PlayerScreen(
     var autoNext by remember(request) { mutableStateOf(true) }
     var autoAdvanceArmed by remember(request) { mutableStateOf(true) }
     var dismissedNextCardEp by remember(request) { mutableStateOf<Int?>(null) }
+    var dismissedSkipIntroEp by remember(request) { mutableStateOf<Int?>(null) }
+    // Sleep timer: 0 = Mati, >0 = minutes, -1 = Akhir episode.
+    var sleepTimerMode by remember(request) { mutableStateOf(0) }
+    var sleepRemainingSec by remember(request) { mutableStateOf(0) }
+    var sleepNotice by remember(request) { mutableStateOf<String?>(null) }
     var pendingSeekMs by remember(request) {
         mutableStateOf(
             WatchHistory.resumeFor(historyId, currentSe, currentEp)?.positionMs
@@ -697,6 +702,7 @@ fun PlayerScreen(
         autoNext = false
         autoAdvanceArmed = false
         dismissedNextCardEp = null
+        dismissedSkipIntroEp = null
         currentSe = targetSe
         currentEp = 1
         episodeNumbers = if (season.maxEp > 0) (1..season.maxEp).toList() else emptyList()
@@ -717,6 +723,7 @@ fun PlayerScreen(
         autoNext = false
         autoAdvanceArmed = false
         dismissedNextCardEp = null
+        dismissedSkipIntroEp = null
         currentEp = target
         pendingSeekMs = 0L
         selectedSubtitle = null
@@ -843,16 +850,47 @@ fun PlayerScreen(
     LaunchedEffect(currentSe, currentEp) {
         autoNext = true
         autoAdvanceArmed = true
+        dismissedSkipIntroEp = null
         triedStreamUrls = emptySet()
     }
 
-    // Auto-next a couple of seconds before the episode ends.
+    // Sleep timer countdown (15/30/60 minutes).
+    LaunchedEffect(sleepTimerMode) {
+        if (sleepTimerMode > 0) {
+            sleepRemainingSec = sleepTimerMode * 60
+            while (sleepRemainingSec > 0) {
+                delay(1_000L)
+                sleepRemainingSec -= 1
+            }
+            controller.pause()
+            autoNext = false
+            sleepTimerMode = 0
+            sleepNotice = "Sleep timer selesai — pemutaran dijeda"
+        } else {
+            sleepRemainingSec = 0
+        }
+    }
+
+    LaunchedEffect(sleepNotice) {
+        val msg = sleepNotice ?: return@LaunchedEffect
+        delay(5_000L)
+        if (sleepNotice == msg) sleepNotice = null
+    }
+
+    // Auto-next a couple of seconds before the episode ends (or pause on "Akhir episode" sleep timer).
     LaunchedEffect(controller) {
         snapshotFlow { controller.state.positionMs to controller.state.durationMs }
             .collect { (position, duration) ->
                 if (duration <= 0) return@collect
                 if (position < duration - 3_000) {
                     autoAdvanceArmed = true
+                    return@collect
+                }
+                if (sleepTimerMode == -1 && position >= duration - 2_000) {
+                    controller.pause()
+                    autoNext = false
+                    sleepTimerMode = 0
+                    sleepNotice = "Sleep timer selesai — pemutaran dijeda"
                     return@collect
                 }
                 if (!autoNext || !autoAdvanceArmed || dismissedNextCardEp == currentEp) return@collect
@@ -1142,6 +1180,15 @@ fun PlayerScreen(
         nextCardDurationMs > 30_000L &&
         nextCardRemainingMs in 1L..10_000L &&
         dismissedNextCardEp != currentEp &&
+        !playbackSettingsOpen &&
+        !tvOverlayVisible &&
+        !mobileConflictVisible &&
+        !mobileErrorVisible
+
+    val showSkipIntro = isSeriesResolved &&
+        controller.state.positionMs in 5_000L..180_000L &&
+        dismissedSkipIntroEp != currentEp &&
+        !showNextEpisodeCard &&
         !playbackSettingsOpen &&
         !tvOverlayVisible &&
         !mobileConflictVisible &&
@@ -1765,6 +1812,53 @@ fun PlayerScreen(
                     }
                 }
             }
+
+            if (controller.state.audioTracks.size > 1) {
+                Spacer(Modifier.height(Spacing.lg))
+                SectionEyebrow("Track Audio")
+                Spacer(Modifier.height(Spacing.md))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    items(controller.state.audioTracks, key = { it.id }) { track ->
+                        ChoicePill(track.label, selected = track.selected) {
+                            controller.selectAudioTrack(track.id)
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(Spacing.lg))
+            SectionEyebrow("Boost Dialog")
+            Spacer(Modifier.height(Spacing.md))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                item(key = "dialog_boost_toggle") {
+                    ChoicePill(
+                        text = if (controller.state.dialogBoostEnabled) "Aktif (+6 dB)" else "Mati",
+                        selected = controller.state.dialogBoostEnabled,
+                    ) {
+                        controller.setDialogBoost(!controller.state.dialogBoostEnabled)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(Spacing.lg))
+            SectionEyebrow("Sleep Timer")
+            Spacer(Modifier.height(Spacing.md))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                items(
+                    listOf(
+                        "Mati" to 0,
+                        "15 mnt" to 15,
+                        "30 mnt" to 30,
+                        "60 mnt" to 60,
+                        "Akhir episode" to -1,
+                    ),
+                    key = { it.second },
+                ) { (label, mode) ->
+                    ChoicePill(label, selected = sleepTimerMode == mode) {
+                        sleepTimerMode = mode
+                    }
+                }
+            }
                 }
             } else if (!tvOverlayVisible) {
                 // HUD tampil/hilang dengan 1 ketukan pada video (lihat VideoPlayer.android.kt).
@@ -1894,6 +1988,80 @@ fun PlayerScreen(
                             }
                         }
                     }
+                }
+            }
+
+            // Subtle Sleep Timer badge when active
+            if (sleepTimerMode != 0 && !playbackSettingsOpen && !tvOverlayVisible) {
+                val badgeLabel = if (sleepTimerMode == -1) {
+                    "Sleep · Akhir ep"
+                } else {
+                    val m = sleepRemainingSec / 60
+                    val s = sleepRemainingSec % 60
+                    "Sleep · $m:${s.toString().padStart(2, '0')}"
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(if (tvUi) Spacing.lg else Spacing.sm)
+                        .clip(PillShape)
+                        .background(Color(0xCC111318))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), PillShape)
+                        .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                ) {
+                    Text(
+                        text = badgeLabel,
+                        style = EditorialType.caption,
+                        color = Color.White,
+                    )
+                }
+            }
+
+            // Sleep timer completion toast
+            sleepNotice?.let { notice ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = if (tvUi) Spacing.lg else Spacing.sm)
+                        .clip(PillShape)
+                        .background(Color(0xE8111318))
+                        .border(1.dp, JazeeraOrange.copy(alpha = 0.7f), PillShape)
+                        .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+                ) {
+                    Text(
+                        text = notice,
+                        style = EditorialType.caption,
+                        color = Color.White,
+                    )
+                }
+            }
+
+            // Floating "Lewati Intro (+85 dtk)" pill button for series
+            if (showSkipIntro) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = if (tvUi) Spacing.xl else Spacing.md,
+                            bottom = if (controller.state.controlsVisible) 64.dp else if (tvUi) Spacing.xl else Spacing.md,
+                        )
+                        .clip(PillShape)
+                        .background(Color(0xE8111318))
+                        .border(1.5.dp, Color(0xFF3B82F6), PillShape)
+                        .tvClickable(shape = PillShape, focusScale = 1.06f) {
+                            val target = (controller.state.positionMs + 85_000L)
+                                .coerceAtMost((controller.state.durationMs - 1_000L).coerceAtLeast(0L))
+                            controller.seekTo(target)
+                            dismissedSkipIntroEp = currentEp
+                        }
+                        .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Lewati Intro (+85 dtk)",
+                        style = EditorialType.button,
+                        color = Color.White,
+                    )
                 }
             }
 

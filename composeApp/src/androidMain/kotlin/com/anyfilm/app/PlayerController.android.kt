@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.media.AudioManager
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -19,6 +20,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultDataSource
@@ -32,6 +34,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import kotlinx.coroutines.delay
 import java.io.File
 import java.lang.ref.WeakReference
+import java.util.Locale
 import kotlin.math.roundToInt
 
 // Fast enough for smooth 100ms subtitle cue sync; slow polling while paused
@@ -108,6 +111,9 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
     private var brightnessOverride: Float? = null
     private var backgroundAudioEnabled: Boolean = false
     private var released: Boolean = false
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var dialogBoostDesired: Boolean = false
+    private val audioTrackRefs = mutableMapOf<String, Pair<Tracks.Group, Int>>()
 
     // Auto-recovery state. Kept on the main thread only (ExoPlayer callbacks
     // and every controller method are invoked from the UI thread).
@@ -145,6 +151,8 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
             state.positionMs = 0L
             state.durationMs = 0L
             state.videoSize = ""
+            state.audioTracks = emptyList()
+            audioTrackRefs.clear()
             state.isPlaying = false
             state.isBuffering = normalizedUrl.isNotBlank()
             preservedPositionMs = 0L
@@ -491,9 +499,104 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
         backgroundAudioEnabled = enabled
     }
 
+    override fun selectAudioTrack(id: String) {
+        if (released) return
+        runCatching {
+            val ref = audioTrackRefs[id] ?: return
+            val (group, trackIndex) = ref
+            val params = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .addOverride(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+                .build()
+            player.trackSelectionParameters = params
+            state.audioTracks = state.audioTracks.map { it.copy(selected = it.id == id) }
+        }
+    }
+
+    override fun setDialogBoost(enabled: Boolean) {
+        if (released) return
+        dialogBoostDesired = enabled
+        state.dialogBoostEnabled = enabled
+        applyDialogBoost()
+    }
+
+    private fun applyDialogBoost() {
+        if (released) return
+        runCatching {
+            val sessionId = player.audioSessionId
+            if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return
+            if (dialogBoostDesired) {
+                val enhancer = loudnessEnhancer ?: LoudnessEnhancer(sessionId).also { loudnessEnhancer = it }
+                enhancer.setTargetGain(600)
+                enhancer.enabled = true
+            } else {
+                loudnessEnhancer?.apply {
+                    setTargetGain(0)
+                    enabled = false
+                }
+            }
+        }
+    }
+
+    private fun refreshAudioTracks(tracks: Tracks) {
+        if (released) return
+        runCatching {
+            audioTrackRefs.clear()
+            val options = mutableListOf<AudioTrackOption>()
+            tracks.groups.forEachIndexed { groupIndex, group ->
+                if (group.type != C.TRACK_TYPE_AUDIO) return@forEachIndexed
+                for (trackIndex in 0 until group.length) {
+                    if (!group.isTrackSupported(trackIndex)) continue
+                    val format = group.getTrackFormat(trackIndex)
+                    val langCode = format.language
+                        ?.takeIf { it.isNotBlank() && !it.equals(C.LANGUAGE_UNDETERMINED, ignoreCase = true) }
+                        .orEmpty()
+                    val langDisplay = if (langCode.isNotBlank()) {
+                        runCatching {
+                            Locale.forLanguageTag(langCode)
+                                .getDisplayLanguage(Locale("id"))
+                                .replaceFirstChar { it.uppercase() }
+                        }.getOrNull()?.takeIf { it.isNotBlank() } ?: langCode.uppercase()
+                    } else {
+                        ""
+                    }
+                    val channels = when (format.channelCount) {
+                        1 -> "Mono"
+                        2 -> "Stereo"
+                        6 -> "5.1"
+                        8 -> "7.1"
+                        else -> ""
+                    }
+                    val baseLabel = format.label?.takeIf { it.isNotBlank() }
+                        ?: langDisplay.ifBlank { "Audio ${options.size + 1}" }
+                    val label = listOf(baseLabel, channels)
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString(" · ")
+                    val id = "$groupIndex:$trackIndex"
+                    audioTrackRefs[id] = group to trackIndex
+                    options.add(
+                        AudioTrackOption(
+                            id = id,
+                            label = label,
+                            language = langCode,
+                            selected = group.isTrackSelected(trackIndex),
+                        ),
+                    )
+                }
+            }
+            state.audioTracks = options
+        }
+    }
+
     internal fun release() {
         if (released) return
         released = true
+        runCatching {
+            loudnessEnhancer?.enabled = false
+            loudnessEnhancer?.release()
+            loudnessEnhancer = null
+        }
         runCatching {
             cancelPendingRetry()
             mainHandler.removeCallbacksAndMessages(null)
@@ -521,8 +624,20 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
             // A recovered stream resets the retry budget and clears any error.
             retryAttempt = 0
             state.errorMessage = null
+            if (dialogBoostDesired) applyDialogBoost()
         }
         syncState()
+    }
+
+    override fun onAudioSessionIdChanged(audioSessionId: Int) {
+        if (released) return
+        if (dialogBoostDesired) {
+            runCatching {
+                loudnessEnhancer?.release()
+                loudnessEnhancer = null
+            }
+            applyDialogBoost()
+        }
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -538,6 +653,7 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
     override fun onTracksChanged(tracks: Tracks) {
         if (released) return
         applyPreferredResolution()
+        refreshAudioTracks(tracks)
         syncState()
     }
 

@@ -23,9 +23,9 @@ permissions:
   contents: write
 
 env:
-  APP_VERSION: '1.00.00'
-  APP_VERSION_CODE: '1'
-  APK_NAME: 'HelsFilm-TV-v1.00.00.apk'
+  APP_VERSION: '1.01.00'
+  APP_VERSION_CODE: '2'
+  APK_NAME: 'HelsFilm-TV-v1.01.00.apk'
 
 jobs:
   build-apk:
@@ -110,11 +110,11 @@ jobs:
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: HelsFilm-TV-v1.00.00
-          path: HelsFilm-TV-v1.00.00.apk
+          name: HelsFilm-TV-v1.01.00
+          path: HelsFilm-TV-v1.01.00.apk
           if-no-files-found: error
 
-      - name: Publish GitHub Release v1.00.00
+      - name: Publish GitHub Release v1.01.00
         if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -123,10 +123,12 @@ jobs:
           NOTES=$(cat <<EOF
           HelsFilm TV v${APP_VERSION}
 
-          - Dedicated Android TV / STB app (com.helsfilm.tv) with Leanback banner & D-pad UI
-          - QR pairing with HelsFilm mobile app & seamless playback handoff
-          - In-app auto-update with SHA-256 verification
-          - Unified Kualitas Video selector & smooth 100ms subtitle sync controls
+          - Clean white-label 10-foot UI without stream/provider labels
+          - Realtime watchlist & Continue Watching sync across HP & TV
+          - Embedded multi-audio track selector, Audio Dialog Boost & Sleep Timer
+          - Floating D-pad "Lewati Intro (+85 dtk)" button for series
+          - Advanced search & quick exploration filter chips
+          - Multi-profile support with optional 4-digit PIN
           - Built from commit ${GITHUB_SHA}
 
           versionCode=${APP_VERSION_CODE}

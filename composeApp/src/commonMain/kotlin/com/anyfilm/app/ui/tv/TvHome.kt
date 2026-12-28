@@ -127,12 +127,6 @@ private data class TvPreparedBlock(
     val railLimit: Int,
 )
 
-private fun providerLabel(provider: Provider): String = when (provider) {
-    Provider.MovieBox -> "MovieBox"
-    Provider.AniFam -> "AniFam"
-    Provider.Archive -> "Internet Archive"
-}
-
 /**
  * TV home feed: one [LazyColumn] of sections where every artwork rail is a
  * [LazyRow] (no nested vertical scrollables, no pull-to-refresh, no animation
@@ -153,12 +147,10 @@ private fun providerLabel(provider: Provider): String = when (provider) {
  */
 @Composable
 internal fun TvHomeContent(
-    archive: List<Movie>,
     sections: List<MovieBoxSection>,
     aniFamSections: List<MovieBoxSection>,
     loading: Boolean,
     error: String?,
-    archiveError: String?,
     movieBoxError: String?,
     aniFamError: String?,
     preferredProvider: Provider?,
@@ -172,13 +164,12 @@ internal fun TvHomeContent(
 ) {
     // Same derivation as the phone column, memoised so scrolling or a focus
     // change never re-filters the feed.
-    val hero = remember(sections, aniFamSections, archive) {
+    val hero = remember(sections, aniFamSections) {
         sections.firstOrNull()?.movies?.firstOrNull()
             ?: aniFamSections.firstOrNull()?.movies?.firstOrNull()
-            ?: archive.firstOrNull()
     }
-    val blocks = remember(sections, aniFamSections, archive, preferredProvider, hero) {
-        homeBlocks(sections, aniFamSections, archive, hero).prioritized(preferredProvider)
+    val blocks = remember(sections, aniFamSections, preferredProvider, hero) {
+        homeBlocks(sections, aniFamSections, hero).prioritized(preferredProvider)
     }
     val prepared = remember(blocks, hero) {
         val featuredProvider = hero?.provider
@@ -198,20 +189,16 @@ internal fun TvHomeContent(
             )
         }
     }
-    val notices = remember(archiveError, movieBoxError, aniFamError, sections.isEmpty()) {
+    val notices = remember(movieBoxError, aniFamError) {
         listOfNotNull(
-            archiveError?.let { "Internet Archive gagal dimuat" },
-            movieBoxError?.let {
-                if (sections.isEmpty()) "MovieBox gagal dimuat" else "Sebagian MovieBox gagal dimuat"
-            },
-            aniFamError?.let { "AniFam gagal dimuat" },
+            if (movieBoxError != null || aniFamError != null) "Sebagian katalog gagal dimuat" else null,
         )
     }
     // Read the snapshot-backed history list during composition (not inside
     // remember) so new watch entries show up the next time Home is composed.
     val resumeItems = history.take(ResumeLimit)
     val heroMeta = remember(hero) {
-        hero?.let { listOfNotNull(it.year, providerLabel(it.provider)).joinToString(" · ") }.orEmpty()
+        hero?.year.orEmpty()
     }
     val hasRails = prepared.any { it.movies.isNotEmpty() }
 
@@ -425,7 +412,7 @@ internal fun TvHomeContent(
                             item(key = "$prefix:ep:$epIndex:${movie.provider}-${movie.id}", contentType = "tv-episode") {
                                 TvEpisodeRow(
                                     title = movie.title,
-                                    meta = listOfNotNull(movie.year, "AniFam").joinToString(" · "),
+                                    meta = movie.year.orEmpty(),
                                     thumbUrl = movie.posterUrl,
                                     onClick = { onOpen(movie) },
                                     onFocused = { requestAnchor(rowAnchor) },
@@ -593,12 +580,6 @@ private fun TvHeroBanner(
                         maxLines = 1,
                     )
                 }
-                Text(
-                    text = providerLabel(hero.provider).uppercase(),
-                    style = EditorialType.labelBlack.copy(fontSize = 12.sp, lineHeight = 15.sp, letterSpacing = 1.3.sp),
-                    color = TvCinemaMuted,
-                    maxLines = 1,
-                )
                 hero.year?.takeIf { it.isNotBlank() }?.let { year ->
                     Box(
                         modifier = Modifier
@@ -898,7 +879,7 @@ private fun TvPosterCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val sub = movie.year ?: providerLabel(movie.provider)
+                val sub = movie.year.orEmpty()
                 if (sub.isNotBlank()) {
                     Text(
                         text = sub,
@@ -1194,13 +1175,15 @@ private fun TvGridTile(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            text = movie.year ?: providerLabel(movie.provider),
-            style = EditorialType.caption.copy(fontSize = 13.sp, lineHeight = 17.sp),
-            color = TvCinemaMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        movie.year?.takeIf { it.isNotBlank() }?.let { year ->
+            Text(
+                text = year,
+                style = EditorialType.caption.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                color = TvCinemaMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

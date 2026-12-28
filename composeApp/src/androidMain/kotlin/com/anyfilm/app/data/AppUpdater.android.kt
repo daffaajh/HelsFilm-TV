@@ -21,17 +21,20 @@ private const val READ_TIMEOUT_MS = 30_000
 private const val UPDATE_DIR_NAME = "updates"
 private const val UPDATE_APK_NAME = "helsfilm-update.apk"
 
+private const val CURRENT_APP_VERSION = "1.01.00"
+private const val CURRENT_VERSION_CODE = 2
+
 actual object AppUpdater {
     actual fun currentVersionName(): String {
-        val context = AnyFilmApp.appOrNull ?: return "1.00.00"
+        val context = AnyFilmApp.appOrNull ?: return CURRENT_APP_VERSION
         return runCatching {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            info.versionName?.takeIf { it.isNotBlank() } ?: "1.00.00"
-        }.getOrDefault("1.00.00")
+            info.versionName?.takeIf { it.isNotBlank() } ?: CURRENT_APP_VERSION
+        }.getOrDefault(CURRENT_APP_VERSION)
     }
 
     actual fun currentVersionCode(): Int {
-        val context = AnyFilmApp.appOrNull ?: return 1
+        val context = AnyFilmApp.appOrNull ?: return CURRENT_VERSION_CODE
         return runCatching {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -40,7 +43,7 @@ actual object AppUpdater {
                 @Suppress("DEPRECATION")
                 info.versionCode
             }
-        }.getOrDefault(1)
+        }.getOrDefault(CURRENT_VERSION_CODE)
     }
 
     actual suspend fun checkForUpdate(platform: String): UpdateInfo? =

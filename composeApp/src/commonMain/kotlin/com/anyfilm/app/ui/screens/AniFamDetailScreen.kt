@@ -48,6 +48,7 @@ import com.anyfilm.app.data.Movie
 import com.anyfilm.app.data.PlaybackRequest
 import com.anyfilm.app.data.PlaybackSubtitle
 import com.anyfilm.app.data.Provider
+import com.anyfilm.app.data.SyncService
 import com.anyfilm.app.data.WatchEntry
 import com.anyfilm.app.data.WatchHistory
 import com.anyfilm.app.data.backend.SharedBackendClient
@@ -152,8 +153,8 @@ fun AniFamDetailScreen(
         info = null
         episodes = emptyList()
         try {
-            val id = activeMovie.id.toIntOrNull() ?: error("ID AniFam tidak valid")
-            val detail = SharedAniFamClient.detail(id) ?: error("Detail AniFam tidak ditemukan")
+            val id = activeMovie.id.toIntOrNull() ?: error("ID judul tidak valid")
+            val detail = SharedAniFamClient.detail(id) ?: error("Detail judul tidak ditemukan")
             val list = SharedAniFamClient.episodes(id).sortedBy { it.number }
             info = detail
             episodes = list
@@ -169,8 +170,9 @@ fun AniFamDetailScreen(
         loading = false
     }
 
-    // Initial bookmark label for the title currently open (also when it changes via Related).
-    LaunchedEffect(activeMovie.id) {
+    // Initial bookmark label for the title currently open (also when it changes via Related
+    // or when another device pushes a realtime library_updated event).
+    LaunchedEffect(activeMovie.id, SyncService.libraryVersion) {
         if (!SharedBackendClient.isLoggedIn) return@LaunchedEffect
         val targetId = activeMovie.id
         try {

@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -52,6 +53,7 @@ import com.anyfilm.app.data.RealtimeHub
 import com.anyfilm.app.data.SyncService
 import com.anyfilm.app.data.WatchHistory
 import com.anyfilm.app.data.backend.AppUpdateInfo
+import com.anyfilm.app.data.backend.ProfileDto
 import com.anyfilm.app.data.backend.SharedBackendClient
 import com.anyfilm.app.data.download.DownloadStorageManager
 import com.anyfilm.app.data.download.DownloadStore
@@ -99,7 +101,7 @@ import kotlinx.coroutines.launch
 private const val KEY_PROVIDER = "pref_active_provider"
 
 /** Version of this build, compared with the backend's latest version. */
-private const val CURRENT_APP_VERSION = "1.0.0"
+private const val CURRENT_APP_VERSION = "1.01.00"
 
 /** Platform string stored for devices registered by this app. */
 private val DEVICE_PLATFORM: String get() = devicePlatform()
@@ -111,9 +113,8 @@ private const val APNS_TOKEN_KEY = "apns_token"
 private data class PrefOption(val value: String, val label: String)
 
 private val ProviderChoices = listOf(
-    PrefOption(Provider.MovieBox.name, "MovieBox"),
-    PrefOption(Provider.AniFam.name, "AniFam"),
-    PrefOption(Provider.Archive.name, "Archive"),
+    PrefOption(Provider.MovieBox.name, "Film & Serial"),
+    PrefOption(Provider.AniFam.name, "Anime"),
 )
 
 private val RegionChoices = listOf(
@@ -364,6 +365,11 @@ fun ProfileScreen(
                     }
                     Text("›", style = EditorialType.headlineSm, color = TvCinemaCrimson)
                 }
+
+                Spacer(Modifier.height(Spacing.md))
+
+                // Multi-Profile + Optional 4-Digit PIN card
+                ViewerProfilesCard()
             }
         }
 
@@ -505,7 +511,7 @@ fun ProfileScreen(
 
         // ── Tentang Aplikasi ───────────────────────────────────────────────
         SmallSectionLabel("Tentang Aplikasi")
-        SettingRow("Versi", "1.00.00")
+        SettingRow("Versi", CURRENT_APP_VERSION)
         SettingRow("Minimum Android", "8.0")
         SettingRow("Dibuat dengan", "Compose Multiplatform")
 
@@ -1627,5 +1633,420 @@ private fun StorageManagerSection(
                 }
             }
         }
+    }
+}
+
+private val ProfileAvatarPalette = listOf(
+    "#E50914",
+    "#2563EB",
+    "#10B981",
+    "#F59E0B",
+    "#8B5CF6",
+    "#EC4899",
+)
+
+private fun parseProfileColor(hex: String): Color {
+    val clean = hex.trim().removePrefix("#")
+    val parsed = clean.toLongOrNull(16) ?: return TvCinemaCrimson
+    return when (clean.length) {
+        6 -> Color(0xFF000000L or parsed)
+        8 -> Color(parsed)
+        else -> TvCinemaCrimson
+    }
+}
+
+@Composable
+private fun ViewerProfilesCard() {
+    var profiles by remember { mutableStateOf<List<ProfileDto>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var refreshKey by remember { mutableStateOf(0) }
+    var activeProfileId by remember { mutableStateOf(SharedBackendClient.activeProfileId) }
+    var createOpen by remember { mutableStateOf(false) }
+    var pinTarget by remember { mutableStateOf<ProfileDto?>(null) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(refreshKey) {
+        if (!SharedBackendClient.isLoggedIn) {
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        error = null
+        try {
+            val loaded = SharedBackendClient.listProfiles()
+            profiles = loaded
+            if (activeProfileId == null && loaded.isNotEmpty()) {
+                val first = loaded.firstOrNull { !it.hasPin } ?: loaded.first()
+                SharedBackendClient.setActiveProfile(first)
+                activeProfileId = first.id
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            error = friendlyErrorMessage(e.message.orEmpty())
+        } finally {
+            loading = false
+        }
+    }
+
+    val cardShape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(TvCinemaCard)
+            .border(1.dp, TvCinemaStroke, cardShape)
+            .padding(Spacing.md),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Profil Penonton",
+                    style = EditorialType.bodySm.copy(fontWeight = FontWeight.Bold),
+                    color = TvFocusWhite,
+                )
+                Text(
+                    text = SharedBackendClient.activeProfileName?.let { "Aktif: $it" }
+                        ?: "Pilih atau tambah profil keluarga",
+                    style = EditorialType.caption,
+                    color = TvCinemaMuted,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(TvCinemaCardRaised)
+                    .border(1.dp, TvCinemaStrokeMed, RoundedCornerShape(percent = 50))
+                    .tvClickable(shape = RoundedCornerShape(percent = 50), focusScale = 1.04f) {
+                        createOpen = true
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = "+ Tambah Profil",
+                    style = EditorialType.caption.copy(fontWeight = FontWeight.Bold),
+                    color = TvFocusWhite,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(Spacing.md))
+
+        when {
+            loading && profiles.isEmpty() -> {
+                Text("Memuat profil…", style = EditorialType.caption, color = TvCinemaMuted)
+            }
+            error != null && profiles.isEmpty() -> {
+                Text(error.orEmpty(), style = EditorialType.caption, color = LiveRed)
+            }
+            profiles.isEmpty() -> {
+                Text(
+                    text = "Belum ada profil. Ketuk + Tambah Profil untuk membuat.",
+                    style = EditorialType.caption,
+                    color = TvCinemaMuted,
+                )
+            }
+            else -> {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    profiles.forEach { profile ->
+                        val isActive = profile.id == activeProfileId
+                        val rowShape = RoundedCornerShape(12.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(rowShape)
+                                .background(if (isActive) TvCinemaCrimsonSoft else TvCinemaCardRaised)
+                                .border(
+                                    1.dp,
+                                    if (isActive) TvCinemaCrimson.copy(alpha = 0.6f) else TvCinemaStroke,
+                                    rowShape,
+                                )
+                                .tvClickable(shape = rowShape, focusScale = 1.01f) {
+                                    if (profile.hasPin && !isActive) {
+                                        pinTarget = profile
+                                    } else {
+                                        SharedBackendClient.setActiveProfile(profile)
+                                        activeProfileId = profile.id
+                                    }
+                                }
+                                .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(parseProfileColor(profile.avatarColor)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = profile.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "P",
+                                    style = EditorialType.bodySm.copy(fontWeight = FontWeight.Black),
+                                    color = TvFocusWhite,
+                                )
+                            }
+                            Spacer(Modifier.width(Spacing.md))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = profile.name,
+                                    style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TvFocusWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (profile.isKids) {
+                                        Text(
+                                            text = "Anak",
+                                            style = EditorialType.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                            color = Success,
+                                        )
+                                    }
+                                    if (profile.hasPin) {
+                                        Text(
+                                            text = "PIN",
+                                            style = EditorialType.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                            color = TvCinemaMuted,
+                                        )
+                                    }
+                                }
+                            }
+                            if (isActive) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(percent = 50))
+                                        .background(TvCinemaCrimson)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        text = "Aktif",
+                                        style = EditorialType.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                        color = TvFocusWhite,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (createOpen) {
+        var name by remember { mutableStateOf("") }
+        var colorHex by remember { mutableStateOf(ProfileAvatarPalette.first()) }
+        var isKids by remember { mutableStateOf(false) }
+        var pin by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        var createError by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { if (!busy) createOpen = false },
+            containerColor = TvCinemaCard,
+            title = { Text("Tambah Profil", style = EditorialType.headlineSm, color = TvFocusWhite) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    Text("Nama profil", style = EditorialType.caption, color = TvCinemaMuted)
+                    val inputShape = RoundedCornerShape(10.dp)
+                    BasicTextField(
+                        value = name,
+                        onValueChange = { if (it.length <= 24) name = it },
+                        singleLine = true,
+                        textStyle = EditorialType.body.copy(color = TvFocusWhite),
+                        cursorBrush = SolidColor(TvCinemaCrimson),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(inputShape)
+                            .background(TvCinemaCardRaised)
+                            .border(1.dp, TvCinemaStrokeMed, inputShape)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                    Text("Warna avatar", style = EditorialType.caption, color = TvCinemaMuted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        ProfileAvatarPalette.forEach { hex ->
+                            val selected = colorHex == hex
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(parseProfileColor(hex))
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color = if (selected) TvFocusWhite else TvCinemaStroke,
+                                        shape = CircleShape,
+                                    )
+                                    .tvClickable(shape = CircleShape, focusScale = 1.1f) { colorHex = hex },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Profil Anak", style = EditorialType.bodySm, color = TvFocusWhite)
+                        ChoicePill(if (isKids) "Aktif" else "Mati", selected = isKids) {
+                            isKids = !isKids
+                        }
+                    }
+                    Text("PIN 4 digit (opsional)", style = EditorialType.caption, color = TvCinemaMuted)
+                    BasicTextField(
+                        value = pin,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(4)
+                            pin = digits
+                        },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.NumberPassword,
+                            imeAction = ImeAction.Done,
+                        ),
+                        textStyle = EditorialType.body.copy(color = TvFocusWhite),
+                        cursorBrush = SolidColor(TvCinemaCrimson),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(inputShape)
+                            .background(TvCinemaCardRaised)
+                            .border(1.dp, TvCinemaStrokeMed, inputShape)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                    createError?.let { msg ->
+                        Text(msg, style = EditorialType.caption, color = LiveRed)
+                    }
+                }
+            },
+            confirmButton = {
+                DarkPill(if (busy) "Menyimpan…" else "Simpan") {
+                    if (busy) return@DarkPill
+                    val trimmed = name.trim()
+                    if (trimmed.isEmpty()) {
+                        createError = "Nama profil wajib diisi."
+                        return@DarkPill
+                    }
+                    if (pin.isNotEmpty() && pin.length != 4) {
+                        createError = "PIN harus tepat 4 digit atau kosongkan."
+                        return@DarkPill
+                    }
+                    busy = true
+                    createError = null
+                    scope.launch {
+                        try {
+                            val created = SharedBackendClient.createProfile(
+                                name = trimmed,
+                                avatarColor = colorHex,
+                                isKids = isKids,
+                                pin = pin.takeIf { it.length == 4 },
+                            )
+                            SharedBackendClient.setActiveProfile(created)
+                            activeProfileId = created.id
+                            createOpen = false
+                            refreshKey += 1
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (e: Exception) {
+                            createError = friendlyErrorMessage(e.message.orEmpty())
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                Text(
+                    text = "Batal",
+                    style = EditorialType.bodySm,
+                    color = TvCinemaMuted,
+                    modifier = Modifier
+                        .tvClickable(focusScale = 1.05f) { if (!busy) createOpen = false }
+                        .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                )
+            },
+        )
+    }
+
+    pinTarget?.let { target ->
+        var pinInput by remember(target.id) { mutableStateOf("") }
+        var busy by remember(target.id) { mutableStateOf(false) }
+        var pinError by remember(target.id) { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { if (!busy) pinTarget = null },
+            containerColor = TvCinemaCard,
+            title = { Text("Masukkan PIN · ${target.name}", style = EditorialType.headlineSm, color = TvFocusWhite) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    Text("Masukkan 4 digit PIN untuk beralih ke profil ini.", style = EditorialType.caption, color = TvCinemaMuted)
+                    val inputShape = RoundedCornerShape(10.dp)
+                    BasicTextField(
+                        value = pinInput,
+                        onValueChange = { raw -> pinInput = raw.filter { it.isDigit() }.take(4) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.NumberPassword,
+                            imeAction = ImeAction.Done,
+                        ),
+                        textStyle = EditorialType.headlineSm.copy(color = TvFocusWhite, textAlign = TextAlign.Center),
+                        cursorBrush = SolidColor(TvCinemaCrimson),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(inputShape)
+                            .background(TvCinemaCardRaised)
+                            .border(1.dp, TvCinemaStrokeMed, inputShape)
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                    )
+                    pinError?.let { msg ->
+                        Text(msg, style = EditorialType.caption, color = LiveRed)
+                    }
+                }
+            },
+            confirmButton = {
+                DarkPill(if (busy) "Memeriksa…" else "Buka") {
+                    if (busy) return@DarkPill
+                    if (pinInput.length != 4) {
+                        pinError = "PIN harus 4 digit."
+                        return@DarkPill
+                    }
+                    busy = true
+                    pinError = null
+                    scope.launch {
+                        try {
+                            val ok = SharedBackendClient.verifyProfilePin(target.id, pinInput)
+                            if (ok) {
+                                SharedBackendClient.setActiveProfile(target)
+                                activeProfileId = target.id
+                                pinTarget = null
+                            } else {
+                                pinError = "PIN salah. Coba lagi."
+                            }
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (e: Exception) {
+                            pinError = friendlyErrorMessage(e.message.orEmpty())
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                Text(
+                    text = "Batal",
+                    style = EditorialType.bodySm,
+                    color = TvCinemaMuted,
+                    modifier = Modifier
+                        .tvClickable(focusScale = 1.05f) { if (!busy) pinTarget = null }
+                        .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                )
+            },
+        )
     }
 }

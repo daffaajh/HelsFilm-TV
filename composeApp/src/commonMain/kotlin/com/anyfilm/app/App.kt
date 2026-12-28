@@ -228,6 +228,20 @@ private fun AppContent(tv: Boolean) {
                 RealtimeEvent.Type.SessionRevoked -> {
                     loggedIn = SharedBackendClient.isLoggedIn
                 }
+                RealtimeEvent.Type.LibraryUpdated -> {
+                    val myDeviceId = SharedBackendClient.currentDevice?.id
+                    val src = event.sourceDeviceId.ifBlank { event.deviceId }
+                    if (src.isBlank() || src != myDeviceId) {
+                        SyncService.pullLibrary()
+                    }
+                }
+                RealtimeEvent.Type.HistoryUpdated -> {
+                    val myDeviceId = SharedBackendClient.currentDevice?.id
+                    val src = event.sourceDeviceId.ifBlank { event.deviceId }
+                    if (src.isBlank() || src != myDeviceId) {
+                        SyncService.pullHistory()
+                    }
+                }
                 RealtimeEvent.Type.NewFilm -> realtimeBanner = event
                 RealtimeEvent.Type.PlaybackConflict -> realtimeBanner = event
                 RealtimeEvent.Type.Handoff -> {
@@ -365,7 +379,7 @@ private fun AppContent(tv: Boolean) {
                     val request = PlaybackRequest(
                         title = session.title.ifBlank { known?.title ?: "Lanjutkan menonton" },
                         streamUrl = resolvedUrl,
-                        provider = if (!subjectId.isNullOrBlank()) Provider.MovieBox else Provider.Archive,
+                        provider = Provider.MovieBox,
                         subjectId = subjectId?.takeIf { it.isNotBlank() },
                         resourceId = session.resourceId ?: known?.resourceId,
                         se = se,
@@ -539,7 +553,7 @@ private fun AppContent(tv: Boolean) {
                                     PlaybackRequest(
                                         title = entry.title,
                                         streamUrl = if (freshMovieBox) "" else entry.streamUrl,
-                                        provider = if (freshMovieBox) Provider.MovieBox else Provider.Archive,
+                                        provider = Provider.MovieBox,
                                         subjectId = entry.subjectId.takeIf { it.isNotBlank() },
                                         resourceId = entry.resourceId,
                                         se = entry.se,

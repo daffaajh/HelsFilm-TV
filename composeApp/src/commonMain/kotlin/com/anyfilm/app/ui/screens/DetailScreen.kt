@@ -44,12 +44,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.anyfilm.app.data.ArchiveApi
 import com.anyfilm.app.data.DubOption
 import com.anyfilm.app.data.Movie
 import com.anyfilm.app.data.MovieDetail
 import com.anyfilm.app.data.PlaybackRequest
 import com.anyfilm.app.data.Provider
+import com.anyfilm.app.data.SyncService
 import com.anyfilm.app.data.WatchHistory
 import com.anyfilm.app.data.backend.SharedBackendClient
 import com.anyfilm.app.data.download.DownloadJob
@@ -148,7 +148,8 @@ fun DetailScreen(
     val scope = rememberCoroutineScope()
 
     // Initial bookmark label: is this title already in the account's watchlist?
-    LaunchedEffect(movie.id) {
+    // Re-runs whenever SyncService receives a realtime library_updated event.
+    LaunchedEffect(movie.id, SyncService.libraryVersion) {
         if (!SharedBackendClient.isLoggedIn) return@LaunchedEffect
         try {
             val (watchlist, _) = SharedBackendClient.getLibrary()
@@ -234,16 +235,6 @@ fun DetailScreen(
                 if (it is CancellationException) throw it
                 error = it.message ?: "Network error"
             }
-        } else {
-            runCatching { ArchiveApi.detail(movie.id) }
-                .onSuccess { detail = it }
-                .onFailure {
-                    if (it is CancellationException) throw it
-                    error = it.message ?: "Network error"
-                }
-            runCatching { ArchiveApi.home() }
-                .onSuccess { list -> related = list.filter { it.id != movie.id }.take(6) }
-                .onFailure { if (it is CancellationException) throw it }
         }
         loading = false
     }

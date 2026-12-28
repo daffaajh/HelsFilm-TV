@@ -89,3 +89,13 @@ data class BackendLibraryItem(
     val addedAt: Long = 0,
     val raw: JsonObject = JsonObject(emptyMap()),
 )
+
+/** One viewer profile under an account (multi-profile + optional 4-digit PIN). */
+@Serializable
+data class ProfileDto(
+    val id: String,
+    val name: String,
+    val avatarColor: String = "#E50914",
+    val isKids: Boolean = false,
+    val hasPin: Boolean = false,
+)

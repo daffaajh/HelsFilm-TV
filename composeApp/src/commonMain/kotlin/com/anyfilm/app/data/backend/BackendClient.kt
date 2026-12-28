@@ -34,6 +34,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -47,6 +48,8 @@ private const val KEY_USER = "backend_auth_user"
 private const val KEY_DEVICE_ID = "backend_device_id"
 private const val KEY_DEVICE_NAME = "backend_device_name"
 private const val KEY_DEVICE_PLATFORM = "backend_device_platform"
+private const val KEY_ACTIVE_PROFILE_ID = "backend_active_profile_id"
+private const val KEY_ACTIVE_PROFILE_NAME = "backend_active_profile_name"
 
 private val BackendJson = Json {
     ignoreUnknownKeys = true
@@ -111,6 +114,25 @@ class BackendClient {
     val isLoggedIn: Boolean get() = user != null && !accessToken.isNullOrBlank()
     val currentUser: BackendUser? get() = user
     val currentDevice: BackendDevice? get() = if (isLoggedIn) device else null
+
+    var activeProfileId: String?
+        get() = AppStorage.getString(KEY_ACTIVE_PROFILE_ID)?.takeIf { it.isNotBlank() }
+        set(value) {
+            if (value.isNullOrBlank()) AppStorage.remove(KEY_ACTIVE_PROFILE_ID)
+            else AppStorage.putString(KEY_ACTIVE_PROFILE_ID, value)
+        }
+
+    var activeProfileName: String?
+        get() = AppStorage.getString(KEY_ACTIVE_PROFILE_NAME)?.takeIf { it.isNotBlank() }
+        set(value) {
+            if (value.isNullOrBlank()) AppStorage.remove(KEY_ACTIVE_PROFILE_NAME)
+            else AppStorage.putString(KEY_ACTIVE_PROFILE_NAME, value)
+        }
+
+    fun setActiveProfile(profile: ProfileDto) {
+        activeProfileId = profile.id
+        activeProfileName = profile.name
+    }
 
     // ── Auth ────────────────────────────────────────────────────────────────
 
@@ -493,6 +515,73 @@ class BackendClient {
         return true
     }
 
+    // ── Profiles ────────────────────────────────────────────────────────────
+
+    suspend fun listProfiles(): List<ProfileDto> {
+        val response = call(HttpMethod.Get, "/v1/profiles")
+        val text = response.bodyAsText().trim()
+        if (text.isEmpty()) return emptyList()
+        val elem = BackendJson.parseToJsonElement(text)
+        return when (elem) {
+            is JsonArray -> BackendJson.decodeFromString(ListSerializer(ProfileDto.serializer()), text)
+            is JsonObject -> {
+                val arr = elem["profiles"] ?: elem["items"]
+                if (arr is JsonArray) {
+                    BackendJson.decodeFromString(ListSerializer(ProfileDto.serializer()), arr.toString())
+                } else {
+                    emptyList()
+                }
+            }
+            else -> emptyList()
+        }
+    }
+
+    suspend fun createProfile(
+        name: String,
+        avatarColor: String = "#E50914",
+        isKids: Boolean = false,
+        pin: String? = null,
+    ): ProfileDto {
+        val response = call(HttpMethod.Post, "/v1/profiles", buildJsonObject {
+            put("name", name.trim())
+            put("avatarColor", avatarColor)
+            put("isKids", isKids)
+            val cleanPin = pin?.trim().orEmpty()
+            if (cleanPin.isNotEmpty()) put("pin", cleanPin)
+        })
+        val text = response.bodyAsText().trim()
+        val elem = BackendJson.parseToJsonElement(text)
+        val obj = (elem as? JsonObject)?.get("profile") ?: elem
+        return BackendJson.decodeFromString(ProfileDto.serializer(), obj.toString())
+    }
+
+    suspend fun verifyProfilePin(profileId: String, pin: String): Boolean {
+        return try {
+            val response = call(
+                HttpMethod.Post,
+                "/v1/profiles/${profileId.encodeURLPathPart()}/verify-pin",
+                buildJsonObject { put("pin", pin.trim()) },
+            )
+            val text = response.bodyAsText().trim()
+            if (text.isEmpty()) return true
+            val root = runCatching { BackendJson.parseToJsonElement(text) as? JsonObject }.getOrNull()
+            val valid = (root?.get("valid") as? JsonPrimitive)?.booleanOrNull
+                ?: (root?.get("ok") as? JsonPrimitive)?.booleanOrNull
+            valid ?: true
+        } catch (e: BackendException) {
+            if (e.status == 401 || e.status == 403 || e.status == 400) false else throw e
+        }
+    }
+
+    suspend fun deleteProfile(profileId: String) {
+        val response = call(HttpMethod.Delete, "/v1/profiles/${profileId.encodeURLPathPart()}")
+        discard(response)
+        if (activeProfileId == profileId) {
+            activeProfileId = null
+            activeProfileName = null
+        }
+    }
+
     // ── Notifications ───────────────────────────────────────────────────────
 
     suspend fun getNotifications(limit: Int = 50): List<BackendNotification> {
@@ -707,6 +796,8 @@ class BackendClient {
         AppStorage.remove(KEY_ACCESS_TOKEN)
         AppStorage.remove(KEY_REFRESH_TOKEN)
         AppStorage.remove(KEY_USER)
+        AppStorage.remove(KEY_ACTIVE_PROFILE_ID)
+        AppStorage.remove(KEY_ACTIVE_PROFILE_NAME)
     }
 
     private fun loadUser(): BackendUser? = AppStorage.getString(KEY_USER)?.let { stored ->

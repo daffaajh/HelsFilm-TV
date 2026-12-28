@@ -44,6 +44,8 @@ data class RealtimeEvent(
     val posterUrl: String = "",
     val url: String = "",
     val deviceId: String = "",
+    /** Originating device id for cross-device sync events (`library_updated`, `history_updated`). */
+    val sourceDeviceId: String = "",
     /** Device the event came from (`handoff`), or the device targeted by `handoff-sent`. */
     val deviceName: String = "",
     /** Sender device exactly as the backend names it (`fromDeviceName` alias). */
@@ -62,7 +64,18 @@ data class RealtimeEvent(
      * [PlaybackConflict] means another device now owns the account's single
      * stream: the message is "<device> sedang menonton, silahkan keluar".
      */
-    enum class Type { Ready, NewFilm, Handoff, HandoffSent, PlaybackConflict, Presence, SessionRevoked, Unknown }
+    enum class Type {
+        Ready,
+        NewFilm,
+        Handoff,
+        HandoffSent,
+        PlaybackConflict,
+        Presence,
+        SessionRevoked,
+        LibraryUpdated,
+        HistoryUpdated,
+        Unknown,
+    }
 }
 
 /**
@@ -355,6 +368,8 @@ object RealtimeHub {
                 RealtimeEvent.Type.PlaybackConflict
             "session-revoked", "sessionrevoked" -> RealtimeEvent.Type.SessionRevoked
             "presence" -> RealtimeEvent.Type.Presence
+            "library-updated", "libraryupdated" -> RealtimeEvent.Type.LibraryUpdated
+            "history-updated", "historyupdated" -> RealtimeEvent.Type.HistoryUpdated
             else -> RealtimeEvent.Type.Unknown
         }
         val session = parseSession(root)
@@ -375,6 +390,7 @@ object RealtimeHub {
                 .ifBlank { session?.posterUrl.orEmpty() },
             url = root.text("url", "link"),
             deviceId = root.text("deviceId", "device_id"),
+            sourceDeviceId = root.text("sourceDeviceId", "source_device_id", "fromDeviceId", "from_device_id"),
             deviceName = fromDeviceName.ifBlank {
                 root.text("deviceName", "device_name", "device")
             }.ifBlank { session?.deviceName.orEmpty() },

@@ -42,7 +42,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anyfilm.app.data.AppStorage
-import com.anyfilm.app.data.ArchiveApi
 import com.anyfilm.app.data.Movie
 import com.anyfilm.app.data.Provider
 import com.anyfilm.app.data.WatchEntry
@@ -97,15 +96,14 @@ internal fun List<HomeBlock>.prioritized(provider: Provider?): List<HomeBlock> =
     if (provider == null) this else sortedWith(compareBy { if (it.provider == provider) 0 else 1 })
 
 /**
- * Builds the feed rows below the hero: MovieBox sections (one ranked column),
- * the latest AniFam episodes, two AniFam rails and the Internet Archive rail.
+ * Builds the feed rows below the hero: main catalog sections (one ranked column),
+ * the latest anime episodes, and anime rails.
  * Pure function so both the phone column and the TV lazy list derive the same
  * blocks (the TV side memoises the result with `remember`).
  */
 internal fun homeBlocks(
     sections: List<MovieBoxSection>,
     aniFamSections: List<MovieBoxSection>,
-    archive: List<Movie>,
     hero: Movie?,
 ): List<HomeBlock> {
     val latestEpisodes = aniFamSections.firstOrNull {
@@ -132,7 +130,7 @@ internal fun homeBlocks(
                 add(
                     HomeBlock(
                         key = "anifam:episodes",
-                        title = "Episode terbaru · AniFam",
+                        title = "Episode terbaru",
                         movies = episodes,
                         kind = HomeBlockKind.Episodes,
                     ),
@@ -146,21 +144,11 @@ internal fun homeBlocks(
                 add(
                     HomeBlock(
                         key = "anifam:${section.title}",
-                        title = "AniFam · ${section.title}",
+                        title = section.title,
                         movies = section.movies,
                     ),
                 )
             }
-        if (archive.isNotEmpty()) {
-            add(
-                HomeBlock(
-                    key = "archive",
-                    title = "Internet Archive",
-                    movies = archive,
-                    railLimit = 20,
-                ),
-            )
-        }
     }
 }
 
@@ -179,12 +167,6 @@ private suspend fun <T> fetch(block: suspend () -> T): Result<T> = try {
 private fun Throwable?.failureMessage(fallback: String): String? =
     this?.let { it.message?.takeIf { message -> message.isNotBlank() } ?: fallback }
 
-private fun providerLabel(provider: Provider): String = when (provider) {
-    Provider.MovieBox -> "MovieBox"
-    Provider.AniFam -> "AniFam"
-    Provider.Archive -> "Internet Archive"
-}
-
 private fun Movie.sameAs(other: Movie?): Boolean =
     other != null && provider == other.provider && id == other.id
 
@@ -196,13 +178,11 @@ fun HomeScreen(
     onResume: (WatchEntry) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    var archive by remember { mutableStateOf<List<Movie>>(emptyList()) }
     var sections by remember { mutableStateOf<List<MovieBoxSection>>(emptyList()) }
     var aniFamSections by remember { mutableStateOf<List<MovieBoxSection>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var refreshing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var archiveError by remember { mutableStateOf<String?>(null) }
     var movieBoxError by remember { mutableStateOf<String?>(null) }
     var aniFamError by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
@@ -215,13 +195,9 @@ fun HomeScreen(
         preferredProvider = AppStorage.getString("pref_active_provider")
             ?.let { stored -> Provider.entries.firstOrNull { it.name == stored } }
         // A refresh keeps the current feed on screen; only the first load shows the skeleton.
-        val hasContent = archive.isNotEmpty() || sections.isNotEmpty() || aniFamSections.isNotEmpty()
+        val hasContent = sections.isNotEmpty() || aniFamSections.isNotEmpty()
         if (hasContent) refreshing = true else loading = true
         error = null
-
-        val archiveResult = fetch { ArchiveApi.home() }
-        archiveError = archiveResult.exceptionOrNull().failureMessage("Internet Archive tidak merespons")
-        archiveResult.onSuccess { archive = it }
 
         val collected = mutableListOf<MovieBoxSection>()
         var movieBoxFailure: Throwable? = null
@@ -240,16 +216,16 @@ fun HomeScreen(
                     movieBoxFailure = it
                 }
         }
-        movieBoxError = movieBoxFailure.failureMessage("MovieBox tidak merespons")
+        movieBoxError = movieBoxFailure.failureMessage("Katalog utama tidak merespons")
         // A failed refresh keeps the previous rows instead of blanking the feed.
         if (collected.isNotEmpty() || failedTabs == 0) sections = collected
 
         val aniFamResult = fetch { SharedAniFamClient.homeSections() }
-        aniFamError = aniFamResult.exceptionOrNull().failureMessage("AniFam tidak merespons")
+        aniFamError = aniFamResult.exceptionOrNull().failureMessage("Katalog anime tidak merespons")
         aniFamResult.onSuccess { aniFamSections = it }
 
-        if (archive.isEmpty() && sections.isEmpty() && aniFamSections.isEmpty()) {
-            error = listOfNotNull(archiveError, movieBoxError, aniFamError).firstOrNull()
+        if (sections.isEmpty() && aniFamSections.isEmpty()) {
+            error = listOfNotNull(movieBoxError, aniFamError).firstOrNull()
         }
         loading = false
         refreshing = false
@@ -259,12 +235,10 @@ fun HomeScreen(
         // TV: one LazyColumn of sections with horizontal LazyRows inside, no
         // nested vertical scrollables, no pull-to-refresh and no animation loops.
         TvHomeContent(
-            archive = archive,
             sections = sections,
             aniFamSections = aniFamSections,
             loading = loading,
             error = error,
-            archiveError = archiveError,
             movieBoxError = movieBoxError,
             aniFamError = aniFamError,
             preferredProvider = preferredProvider,
@@ -303,13 +277,8 @@ fun HomeScreen(
                 else -> {
                     val hero = sections.firstOrNull()?.movies?.firstOrNull()
                         ?: aniFamSections.firstOrNull()?.movies?.firstOrNull()
-                        ?: archive.firstOrNull()
                     val notices = listOfNotNull(
-                        archiveError?.let { "Internet Archive gagal dimuat" },
-                        movieBoxError?.let {
-                            if (sections.isEmpty()) "MovieBox gagal dimuat" else "Sebagian MovieBox gagal dimuat"
-                        },
-                        aniFamError?.let { "AniFam gagal dimuat" },
+                        if (movieBoxError != null || aniFamError != null) "Sebagian katalog gagal dimuat" else null,
                     )
 
                     if (hero != null) {
@@ -350,10 +319,10 @@ fun HomeScreen(
                         ProviderNotice(message, onRetry = { reload++ })
                     }
 
-                    if (hero == null && sections.isEmpty() && aniFamSections.isEmpty() && archive.isEmpty()) {
+                    if (hero == null && sections.isEmpty() && aniFamSections.isEmpty()) {
                         HomeEmptyState(onRetry = { reload++ })
                     } else {
-                        val blocks = homeBlocks(sections, aniFamSections, archive, hero)
+                        val blocks = homeBlocks(sections, aniFamSections, hero)
                             .prioritized(preferredProvider)
 
                         blocks.forEach { block ->
@@ -515,18 +484,6 @@ private fun MobileHeroBanner(
                         color = TvCinemaCrimson,
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(TvCinemaGlassLight)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = providerLabel(movie.provider),
-                        style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.sp),
-                        color = TvFocusWhite,
-                    )
-                }
                 movie.year?.takeIf { it.isNotBlank() }?.let { year ->
                     Box(
                         modifier = Modifier
@@ -661,7 +618,7 @@ private fun RailSection(
             ) { item ->
                 MobilePosterCard(
                     title = item.title,
-                    meta = item.year ?: providerLabel(item.provider),
+                    meta = item.year.orEmpty(),
                     posterUrl = item.posterUrl,
                     onClick = { onOpen(item) },
                 )
@@ -708,14 +665,16 @@ private fun MobilePosterCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = meta,
-            style = EditorialType.caption,
-            color = TvCinemaMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (meta.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = meta,
+                style = EditorialType.caption,
+                color = TvCinemaMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -788,14 +747,16 @@ private fun RankingSection(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = item.year ?: providerLabel(item.provider),
-                                style = EditorialType.caption,
-                                color = TvCinemaMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            item.year?.takeIf { it.isNotBlank() }?.let { year ->
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = year,
+                                    style = EditorialType.caption,
+                                    color = TvCinemaMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         Spacer(Modifier.width(Spacing.sm))
                         Text("›", style = EditorialType.headlineSm, color = TvCinemaMuted)
@@ -826,7 +787,7 @@ private fun EpisodeSection(
             movies.forEach { item ->
                 EpisodeRow(
                     title = item.title,
-                    meta = listOfNotNull(item.year, "AniFam").joinToString(" · "),
+                    meta = item.year.orEmpty(),
                     thumbUrl = item.posterUrl,
                     onClick = { onOpen(item) },
                 )
@@ -929,14 +890,16 @@ private fun GridPosterTile(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = item.year ?: providerLabel(item.provider),
-            style = EditorialType.caption,
-            color = TvCinemaMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        item.year?.takeIf { it.isNotBlank() }?.let { year ->
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = year,
+                style = EditorialType.caption,
+                color = TvCinemaMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

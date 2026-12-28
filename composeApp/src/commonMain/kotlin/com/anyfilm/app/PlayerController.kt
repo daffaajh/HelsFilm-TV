@@ -6,6 +6,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.anyfilm.app.data.AppStorage
 
+/** One embedded audio track exposed by the native player (e.g. ExoPlayer). */
+data class AudioTrackOption(
+    val id: String,
+    val label: String,
+    val language: String,
+    val selected: Boolean,
+)
+
 /** Observable playback state shared by the platform player and the Compose controls. */
 class PlayerUiState {
     var positionMs by mutableStateOf(0L)
@@ -35,6 +43,12 @@ class PlayerUiState {
 
     /** 0 = Sesuai (Fit), 1 = Penuhi (Zoom), 2 = Regang (Fill). */
     var resizeMode by mutableStateOf(0)
+
+    /** Embedded audio tracks available in the active media item. */
+    var audioTracks by mutableStateOf<List<AudioTrackOption>>(emptyList())
+
+    /** True when LoudnessEnhancer dialog boost is active. */
+    var dialogBoostEnabled by mutableStateOf(false)
 }
 
 /**
@@ -78,6 +92,12 @@ interface PlayerController {
 
     /** Keeps audio playing when the app is backgrounded (iOS). No-op by default. */
     fun setBackgroundAudioEnabled(enabled: Boolean) {}
+
+    /** Selects an embedded audio track by [AudioTrackOption.id]. */
+    fun selectAudioTrack(id: String) {}
+
+    /** Enables or disables audio dialog loudness boost. */
+    fun setDialogBoost(enabled: Boolean) {}
 }
 
 fun PlayerController.toggle() {

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,7 +50,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anyfilm.app.data.AppStorage
-import com.anyfilm.app.data.ArchiveApi
 import com.anyfilm.app.data.Movie
 import com.anyfilm.app.data.Provider
 import com.anyfilm.app.data.TrendingTopics
@@ -173,6 +173,24 @@ private enum class SearchSort(val label: String) {
     Newest("Terbaru"),
 }
 
+private data class QuickFilterChip(
+    val label: String,
+    val exploreQuery: String? = null,
+)
+
+private val QuickFilterChips = listOf(
+    QuickFilterChip("Semua"),
+    QuickFilterChip("Film", exploreQuery = "2025"),
+    QuickFilterChip("Serial", exploreQuery = "Series"),
+    QuickFilterChip("Anime", exploreQuery = "Anime"),
+    QuickFilterChip("Drakor", exploreQuery = "Korean Drama"),
+    QuickFilterChip("Action", exploreQuery = "Action"),
+    QuickFilterChip("Horror", exploreQuery = "Horror"),
+    QuickFilterChip("Sci-Fi", exploreQuery = "Sci-Fi"),
+    QuickFilterChip("Komedi", exploreQuery = "Comedy"),
+    QuickFilterChip("2025", exploreQuery = "2025"),
+)
+
 /**
  * Relevance keeps the order from [rankSearchResults]. Newest orders by year
  * because [Movie] carries no release date; undated titles go last.
@@ -199,7 +217,7 @@ fun SearchScreen(
     var reload by remember { mutableStateOf(0) }
     var suggestions by remember { mutableStateOf<List<Movie>>(emptyList()) }
     var history by remember { mutableStateOf(SearchHistoryStore.load()) }
-    var providerFilter by remember { mutableStateOf<Provider?>(null) }
+    var activeFilterChip by remember { mutableStateOf("Semua") }
     var sort by remember { mutableStateOf(SearchSort.Relevance) }
     // MovieBox paging for the current query: the page already shown and whether more may exist.
     var movieBoxPage by remember { mutableStateOf(0) }
@@ -243,7 +261,6 @@ fun SearchScreen(
             error = null
             noResults = false
             loading = false
-            providerFilter = null
             movieBoxPage = 0
             hasMoreMovieBox = false
             loadMoreError = null
@@ -256,16 +273,7 @@ fun SearchScreen(
         loadMoreError = null
         history = SearchHistoryStore.record(query, history)
         // Old keystrokes must not overwrite newer ones: let cancellation propagate.
-        var archiveFailure: Throwable? = null
         var movieBoxFailure: Throwable? = null
-        val archive = try {
-            ArchiveApi.search(query)
-        } catch (c: CancellationException) {
-            throw c
-        } catch (e: Exception) {
-            archiveFailure = e
-            emptyList()
-        }
         val movieBox = try {
             SharedMovieBoxClient.searchMovies(query)
         } catch (c: CancellationException) {
@@ -281,14 +289,13 @@ fun SearchScreen(
         } catch (_: Exception) {
             emptyList()
         }
-        results = rankSearchResults(query, archive + movieBox + aniFam)
+        results = rankSearchResults(query, movieBox + aniFam)
         movieBoxPage = if (movieBoxFailure == null) 1 else 0
         hasMoreMovieBox = movieBoxFailure == null && movieBox.isNotEmpty()
         if (results.isEmpty()) {
             // A failure with nothing to show is an error; a clean empty answer is "no results".
-            val failure = movieBoxFailure ?: archiveFailure
-            if (failure != null) {
-                error = failure.message ?: "Network error"
+            if (movieBoxFailure != null) {
+                error = movieBoxFailure.message ?: "Network error"
             } else {
                 noResults = true
             }
@@ -397,6 +404,56 @@ fun SearchScreen(
         }
         HorizontalDivider(color = TvCinemaStroke)
 
+        // Quick exploration & filter chips (D-pad + touch friendly)
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(TvCinemaInk)
+                .padding(vertical = Spacing.sm),
+            contentPadding = PaddingValues(horizontal = Spacing.lg),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items(QuickFilterChips, key = { it.label }) { chip ->
+                val selected = activeFilterChip == chip.label
+                val chipShape = RoundedCornerShape(percent = 50)
+                Text(
+                    text = chip.label,
+                    style = EditorialType.caption.copy(
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    ),
+                    color = if (selected) TvCinemaInk else TvFocusWhite,
+                    modifier = Modifier
+                        .clip(chipShape)
+                        .background(if (selected) TvFocusWhite else TvCinemaCard)
+                        .border(
+                            1.dp,
+                            if (selected) TvFocusWhite else TvCinemaStrokeMed,
+                            chipShape,
+                        )
+                        .tvClickable(shape = chipShape, focusScale = 1.06f) {
+                            activeFilterChip = chip.label
+                            val hasQuery = query.trim().length >= 2
+                            when (chip.label) {
+                                "Semua" -> Unit
+                                "Film", "Serial", "Anime" -> {
+                                    if (!hasQuery && chip.exploreQuery != null) {
+                                        query = chip.exploreQuery
+                                    }
+                                }
+                                else -> {
+                                    if (chip.exploreQuery != null) {
+                                        query = chip.exploreQuery
+                                    }
+                                }
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                )
+            }
+        }
+        HorizontalDivider(color = TvCinemaStroke)
+
         if (loading) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(2.5.dp),
@@ -458,7 +515,7 @@ fun SearchScreen(
                     }
                     Spacer(Modifier.height(Spacing.lg))
                     Text(
-                        text = "Ketik minimal 2 huruf untuk mencari di MovieBox, AniFam & Internet Archive.",
+                        text = "Ketik minimal 2 huruf atau pilih kategori di atas untuk menjelajahi film, serial, dan anime.",
                         style = EditorialType.caption,
                         color = TvCinemaMuted,
                     )
@@ -469,31 +526,15 @@ fun SearchScreen(
 
             noResults -> NoResults(query) { query = it }
 
-            loading && results.isEmpty() -> LoadingBlock(label = "Mencari di MovieBox, AniFam & Archive…")
+            loading && results.isEmpty() -> LoadingBlock(label = "Mencari tayangan…")
 
             else -> {
-                val movieBoxCount = results.count { it.provider == Provider.MovieBox }
-                val aniFamCount = results.count { it.provider == Provider.AniFam }
-                val archiveCount = results.count { it.provider == Provider.Archive }
-                val filteredResults = if (providerFilter == null) {
-                    results
-                } else {
-                    results.filter { it.provider == providerFilter }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = Spacing.lg, vertical = Spacing.xs),
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ChoicePill("Semua", selected = providerFilter == null) { providerFilter = null }
-                    listOf(Provider.MovieBox, Provider.AniFam, Provider.Archive).forEach { provider ->
-                        ChoicePill(provider.name, selected = providerFilter == provider) {
-                            providerFilter = provider
-                        }
-                    }
+                val filteredResults = when (activeFilterChip) {
+                    "Anime" -> results.filter { it.provider == Provider.AniFam }
+                    "Film" -> results.filter { it.provider == Provider.MovieBox }
+                    "Serial" -> results.filter { it.provider == Provider.MovieBox }
+                    "2025" -> results.filter { it.year == "2025" }.ifEmpty { results }
+                    else -> results
                 }
                 Row(
                     modifier = Modifier
@@ -515,7 +556,7 @@ fun SearchScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "${filteredResults.size} hasil · MovieBox $movieBoxCount · AniFam $aniFamCount · Archive $archiveCount",
+                        text = "${filteredResults.size} hasil",
                         style = EditorialType.caption,
                         color = TvCinemaMuted,
                     )
@@ -524,7 +565,7 @@ fun SearchScreen(
                 if (visibleResults.isEmpty()) {
                     Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.lg)) {
                         Text(
-                            text = "Tidak ada hasil${providerFilter?.let { " dari ${it.name}" } ?: ""}.",
+                            text = "Tidak ada hasil untuk filter $activeFilterChip.",
                             style = EditorialType.bodySm,
                             color = TvCinemaMuted,
                         )
@@ -538,7 +579,7 @@ fun SearchScreen(
                         items(visibleResults, key = { "${it.provider}:${it.id}" }) { item ->
                             SearchResultRow(item) { onOpen(item) }
                         }
-                        if ((providerFilter == null || providerFilter == Provider.MovieBox) &&
+                        if (activeFilterChip != "Anime" &&
                             (hasMoreMovieBox || loadingMore || loadMoreError != null)
                         ) {
                             item {
@@ -585,7 +626,7 @@ private fun NoResults(query: String, onSuggestion: (String) -> Unit) {
         SearchSectionHeading("Tidak ditemukan")
         Spacer(Modifier.height(Spacing.md))
         Text(
-            text = "\"$query\" tidak ada di MovieBox, AniFam, atau Internet Archive.",
+            text = "\"$query\" tidak ditemukan.",
             style = EditorialType.headlineSm,
             color = TvFocusWhite,
         )
@@ -712,8 +753,14 @@ private fun SearchSuggestionRow(item: Movie, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(Spacing.sm))
-        SearchProviderBadge(item.provider.name)
+        item.year?.takeIf { it.isNotBlank() }?.let { year ->
+            Spacer(Modifier.width(Spacing.sm))
+            Text(
+                text = year,
+                style = EditorialType.caption,
+                color = TvCinemaMuted,
+            )
+        }
     }
 }
 
@@ -752,36 +799,16 @@ private fun SearchResultRow(item: Movie, onClick: () -> Unit) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(6.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-            ) {
-                SearchProviderBadge(item.provider.name)
-                item.year?.takeIf { it.isNotBlank() }?.let { year ->
-                    Text(
-                        text = year,
-                        style = EditorialType.caption,
-                        color = TvCinemaMuted,
-                    )
-                }
+            item.year?.takeIf { it.isNotBlank() }?.let { year ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = year,
+                    style = EditorialType.caption,
+                    color = TvCinemaMuted,
+                )
             }
         }
         Spacer(Modifier.width(Spacing.sm))
         Text("›", style = EditorialType.headlineSm, color = TvCinemaMuted)
     }
-}
-
-@Composable
-private fun SearchProviderBadge(label: String) {
-    Text(
-        text = label,
-        style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.sp),
-        color = TvFocusWhite,
-        modifier = Modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(TvCinemaGlassLight)
-            .border(1.dp, TvCinemaStroke, RoundedCornerShape(5.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    )
 }
