@@ -53,6 +53,7 @@ import com.anyfilm.app.data.RealtimeHub
 import com.anyfilm.app.data.SyncService
 import com.anyfilm.app.data.WatchHistory
 import com.anyfilm.app.data.backend.AppUpdateInfo
+import com.anyfilm.app.data.backend.BillingStatusDto
 import com.anyfilm.app.data.backend.ProfileDto
 import com.anyfilm.app.data.backend.SharedBackendClient
 import com.anyfilm.app.data.download.DownloadStorageManager
@@ -89,6 +90,8 @@ import com.anyfilm.app.theme.TvFocusWhite
 import com.anyfilm.app.ui.components.ChoicePill
 import com.anyfilm.app.ui.components.DarkPill
 import com.anyfilm.app.ui.components.PairingDialog
+import com.anyfilm.app.ui.components.PlanStatusBadge
+import com.anyfilm.app.ui.components.PlanVoucherDialog
 import com.anyfilm.app.ui.components.friendlyErrorMessage
 import com.anyfilm.app.ui.formatBytes
 import kotlinx.coroutines.CancellationException
@@ -101,7 +104,7 @@ import kotlinx.coroutines.launch
 private const val KEY_PROVIDER = "pref_active_provider"
 
 /** Version of this build, compared with the backend's latest version. */
-private const val CURRENT_APP_VERSION = "1.01.00"
+private const val CURRENT_APP_VERSION = "1.02.00"
 
 /** Platform string stored for devices registered by this app. */
 private val DEVICE_PLATFORM: String get() = devicePlatform()
@@ -151,6 +154,25 @@ fun ProfileScreen(
     var accountEmail by remember { mutableStateOf(SharedBackendClient.currentUser?.email.orEmpty()) }
     var showAccount by remember { mutableStateOf(false) }
     var quickPairOpen by remember { mutableStateOf(false) }
+    var billingStatus by remember { mutableStateOf<BillingStatusDto?>(null) }
+    var planDialogOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(loggedIn) {
+        if (!loggedIn) {
+            billingStatus = null
+            return@LaunchedEffect
+        }
+        billingStatus = try {
+            SharedBackendClient.billingStatus()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            billingStatus
+        }
+    }
+
+    val isPlus = billingStatus?.isPlus ?: SharedBackendClient.currentUser?.isPlus ?: false
+    val daysLeft = billingStatus?.daysLeft ?: 0
 
     LaunchedEffect(Unit) { DownloadStore.load() }
     val entries = DownloadStore.entries
@@ -209,14 +231,24 @@ fun ProfileScreen(
     if (showAccount && loggedIn) {
         AccountScreen(
             email = accountEmail,
+            billingStatus = billingStatus,
+            onOpenPlanDialog = { planDialogOpen = true },
             onBack = { showAccount = false },
             onLoggedOut = {
                 loggedIn = SharedBackendClient.isLoggedIn
                 accountEmail = SharedBackendClient.currentUser?.email.orEmpty()
+                billingStatus = null
                 showAccount = false
             },
             modifier = modifier,
         )
+        if (planDialogOpen) {
+            PlanVoucherDialog(
+                initialStatus = billingStatus,
+                onDismiss = { planDialogOpen = false },
+                onRedeemed = { updated -> billingStatus = updated },
+            )
+        }
         return
     }
 
@@ -304,7 +336,9 @@ fun ProfileScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(4.dp))
+                        PlanStatusBadge(isPlus = isPlus, daysLeft = daysLeft)
+                        Spacer(Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 Modifier
@@ -321,6 +355,60 @@ fun ProfileScreen(
                         }
                     }
                     Text("›", style = EditorialType.headlineSm, color = TvCinemaMuted)
+                }
+
+                Spacer(Modifier.height(Spacing.sm))
+
+                // Prominent "Beli Plan / Aktifkan Voucher" card
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(cardShape)
+                        .background(if (isPlus) TvCinemaCard else TvCinemaCrimsonSoft)
+                        .border(
+                            1.dp,
+                            if (isPlus) TvCinemaStrokeMed else TvCinemaCrimson.copy(alpha = 0.65f),
+                            cardShape,
+                        )
+                        .tvClickable(shape = cardShape, focusScale = 1.01f, onClickLabel = "Beli Plan atau Aktifkan Voucher") {
+                            planDialogOpen = true
+                        }
+                        .padding(Spacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isPlus) TvCinemaCrimsonSoft else TvCinemaCrimson)
+                            .border(1.dp, TvCinemaCrimson.copy(alpha = 0.5f), RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "+",
+                            style = EditorialType.headlineSm.copy(fontWeight = FontWeight.Black),
+                            color = if (isPlus) TvCinemaCrimson else TvFocusWhite,
+                        )
+                    }
+                    Spacer(Modifier.width(Spacing.md))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Beli Plan / Aktifkan Voucher",
+                            style = EditorialType.bodySm.copy(fontWeight = FontWeight.Bold),
+                            color = TvFocusWhite,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (isPlus && daysLeft > 0) {
+                                "HelsFilm Plus · Aktif $daysLeft hari lagi · Perpanjang voucher"
+                            } else {
+                                "HelsFilm Plus · Rp 12.000 / bulan · Masukkan kode voucher"
+                            },
+                            style = EditorialType.caption,
+                            color = TvCinemaMuted,
+                        )
+                    }
+                    Text("›", style = EditorialType.headlineSm, color = TvCinemaCrimson)
                 }
 
                 Spacer(Modifier.height(Spacing.sm))
@@ -526,6 +614,14 @@ fun ProfileScreen(
         )
     }
 
+    if (planDialogOpen) {
+        PlanVoucherDialog(
+            initialStatus = billingStatus,
+            onDismiss = { planDialogOpen = false },
+            onRedeemed = { updated -> billingStatus = updated },
+        )
+    }
+
     if (confirmClearDownloads) {
         AlertDialog(
             onDismissRequest = { confirmClearDownloads = false },
@@ -708,6 +804,8 @@ private data class AccountDevice(
 @Composable
 private fun AccountScreen(
     email: String,
+    billingStatus: BillingStatusDto? = null,
+    onOpenPlanDialog: () -> Unit = {},
     onBack: () -> Unit,
     onLoggedOut: () -> Unit,
     modifier: Modifier = Modifier,
@@ -902,6 +1000,18 @@ private fun AccountScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Spacer(Modifier.height(Spacing.sm))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                PlanStatusBadge(
+                    isPlus = billingStatus?.isPlus ?: SharedBackendClient.currentUser?.isPlus ?: false,
+                    daysLeft = billingStatus?.daysLeft ?: 0,
+                )
+                Spacer(Modifier.weight(1f))
+                DarkPill("Plan & Voucher") { onOpenPlanDialog() }
+            }
         }
         HorizontalDivider(color = TvCinemaStroke)
 

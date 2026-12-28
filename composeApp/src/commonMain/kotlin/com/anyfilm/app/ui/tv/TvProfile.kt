@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.anyfilm.app.data.RealtimeEvent
 import com.anyfilm.app.data.RealtimeHub
 import com.anyfilm.app.data.SyncService
+import com.anyfilm.app.data.backend.BillingStatusDto
 import com.anyfilm.app.data.backend.ProfileDto
 import com.anyfilm.app.data.backend.SharedBackendClient
 import com.anyfilm.app.data.download.DownloadStorageManager
@@ -72,6 +73,8 @@ import com.anyfilm.app.theme.TvCinemaStroke
 import com.anyfilm.app.theme.TvCinemaStrokeMed
 import com.anyfilm.app.theme.TvCinemaSurface
 import com.anyfilm.app.theme.TvFocusWhite
+import com.anyfilm.app.ui.components.PlanStatusBadge
+import com.anyfilm.app.ui.components.PlanVoucherDialog
 import com.anyfilm.app.ui.components.friendlyErrorMessage
 import com.anyfilm.app.ui.formatBytes
 import kotlinx.coroutines.CancellationException
@@ -128,6 +131,26 @@ fun TvProfileScreen(
     var confirmLogout by remember { mutableStateOf(false) }
     var loggingOut by remember { mutableStateOf(false) }
     var logoutError by remember { mutableStateOf<String?>(null) }
+
+    var billingStatus by remember { mutableStateOf<BillingStatusDto?>(null) }
+    var planDialogOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(connected) {
+        if (!connected) {
+            billingStatus = null
+            return@LaunchedEffect
+        }
+        billingStatus = try {
+            SharedBackendClient.billingStatus()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            billingStatus
+        }
+    }
+
+    val isPlus = billingStatus?.isPlus ?: SharedBackendClient.currentUser?.isPlus ?: false
+    val daysLeft = billingStatus?.daysLeft ?: 0
 
     var storageOptions by remember { mutableStateOf(emptyList<StorageOption>()) }
     var activeStorageId by remember { mutableStateOf("") }
@@ -245,7 +268,12 @@ fun TvProfileScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(start = TvProfileHPadding, end = TvProfileHPadding, top = 20.dp, bottom = 32.dp),
         ) {
-            TvProfileHeader(email = email, connected = connected)
+            TvProfileHeader(
+                email = email,
+                connected = connected,
+                isPlus = isPlus,
+                daysLeft = daysLeft,
+            )
             Spacer(Modifier.height(20.dp))
             TvProfilesCard(modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(20.dp))
@@ -266,8 +294,11 @@ fun TvProfileScreen(
                 TvSessionCard(
                     email = email,
                     deviceName = currentDeviceName,
+                    isPlus = isPlus,
+                    daysLeft = daysLeft,
                     loggingOut = loggingOut,
                     logoutFocus = logoutFocus,
+                    onPlanClick = { planDialogOpen = true },
                     onLogoutClick = {
                         if (!loggingOut) {
                             logoutError = null
@@ -308,6 +339,14 @@ fun TvProfileScreen(
             onConfirm = { performLogout() },
         )
     }
+
+    if (planDialogOpen) {
+        PlanVoucherDialog(
+            initialStatus = billingStatus,
+            onDismiss = { planDialogOpen = false },
+            onRedeemed = { updated -> billingStatus = updated },
+        )
+    }
 }
 
 // ── Header ───────────────────────────────────────────────────────────────
@@ -316,6 +355,8 @@ fun TvProfileScreen(
 private fun TvProfileHeader(
     email: String,
     connected: Boolean,
+    isPlus: Boolean,
+    daysLeft: Int,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -371,6 +412,8 @@ private fun TvProfileHeader(
                 style = EditorialType.bodySm.copy(fontSize = 15.sp, lineHeight = 20.sp),
                 color = TvCinemaMuted,
             )
+            Spacer(Modifier.height(8.dp))
+            PlanStatusBadge(isPlus = isPlus, daysLeft = daysLeft)
         }
         Spacer(Modifier.width(16.dp))
         TvSessionBadge(connected = connected)
@@ -768,8 +811,11 @@ private fun TvDevicesError(
 private fun TvSessionCard(
     email: String,
     deviceName: String?,
+    isPlus: Boolean,
+    daysLeft: Int,
     loggingOut: Boolean,
     logoutFocus: FocusRequester,
+    onPlanClick: () -> Unit,
     onLogoutClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -823,7 +869,33 @@ private fun TvSessionCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(10.dp))
+        PlanStatusBadge(isPlus = isPlus, daysLeft = daysLeft)
+        Spacer(Modifier.height(16.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvClickable(
+                    shape = TvPillShape,
+                    focusScale = 1.05f,
+                    glowColor = TvFocusWhite,
+                    role = Role.Button,
+                    onClickLabel = "Buka Plan dan Voucher Plus",
+                    onClick = onPlanClick,
+                )
+                .clip(TvPillShape)
+                .background(TvCinemaCrimson)
+                .padding(vertical = 13.dp, horizontal = 20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Plan & Voucher Plus",
+                style = EditorialType.bodySm.copy(fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
+                color = TvFocusWhite,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()

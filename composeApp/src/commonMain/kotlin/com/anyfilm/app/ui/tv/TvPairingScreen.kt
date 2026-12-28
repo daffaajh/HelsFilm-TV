@@ -112,13 +112,21 @@ fun TvPairingScreen(
     var statusText by remember { mutableStateOf("Menyiapkan QR…") }
     var progress by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
+    var rejectedMessage by remember { mutableStateOf<String?>(null) }
     var done by remember { mutableStateOf(false) }
     var configuring by remember { mutableStateOf(false) }
     var doneName by remember { mutableStateOf<String?>(null) }
     var renewing by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
     val retryFocus = remember { FocusRequester() }
+    val newQrFocus = remember { FocusRequester() }
     val backFocus = remember { FocusRequester() }
+
+    fun refreshSession() {
+        error = null
+        rejectedMessage = null
+        attempt += 1
+    }
 
     if (onBack != null) {
         // Swallow back during the brief "Terhubung" hold so the redirect to
@@ -129,6 +137,7 @@ fun TvPairingScreen(
     LaunchedEffect(attempt) {
         session = null
         error = null
+        rejectedMessage = null
         done = false
         configuring = false
         doneName = null
@@ -220,6 +229,15 @@ fun TvPairingScreen(
                         configuring = false
                         renewNeeded = true
                     }
+                    "rejected" -> {
+                        session = null
+                        configuring = false
+                        renewing = false
+                        rejectedMessage = status.error?.takeIf { it.isNotBlank() }
+                            ?: "Akun Anda masih Free. Upgrade ke HelsFilm Plus di HP untuk menghubungkan TV."
+                        statusText = ""
+                        return@LaunchedEffect
+                    }
                     "failed" -> {
                         session = null
                         configuring = false
@@ -250,18 +268,20 @@ fun TvPairingScreen(
         }
     }
 
-    // Remote focus: error → "Coba lagi" pill; otherwise the back pill when
-    // present. Without [onBack] and without an error there is nothing to focus
-    // (no focus trap) — the screen advances on its own once paired.
-    LaunchedEffect(error, attempt) {
+    // Remote focus: rejected → "Buat QR Baru", error → "Coba lagi", otherwise
+    // the back pill when present.
+    LaunchedEffect(error, rejectedMessage, attempt) {
         delay(120)
-        if (error != null) {
+        if (rejectedMessage != null) {
+            runCatching { newQrFocus.requestFocus() }
+        } else if (error != null) {
             runCatching { retryFocus.requestFocus() }
         } else if (onBack != null) {
             runCatching { backFocus.requestFocus() }
         }
     }
 
+    val isRejected = rejectedMessage != null
     val hasError = error != null
 
     Box(
@@ -376,7 +396,9 @@ fun TvPairingScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
-                if (configuring && !done && !hasError) {
+                if (isRejected) {
+                    TvRejectedPanel()
+                } else if (configuring && !done && !hasError) {
                     TvSetupPanel()
                 } else {
                     QrPanel(
@@ -389,8 +411,9 @@ fun TvPairingScreen(
                 Column(modifier = Modifier.widthIn(min = 440.dp, max = 540.dp)) {
                     StatusChip(
                         done = done,
-                        hasError = hasError,
+                        hasError = hasError || isRejected,
                         label = when {
+                            isRejected -> "PLAN TIDAK SESUAI"
                             hasError -> "GAGAL"
                             done -> "TERHUBUNG"
                             configuring -> "SETUP DI HP"
@@ -402,6 +425,7 @@ fun TvPairingScreen(
                     Spacer(Modifier.height(14.dp))
                     Text(
                         text = when {
+                            isRejected -> "Pairing Ditolak"
                             done -> "Terhubung"
                             hasError -> "Koneksi terputus"
                             configuring -> "Menyiapkan TV…"
@@ -415,6 +439,21 @@ fun TvPairingScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     when {
+                        isRejected -> {
+                            Text(
+                                text = rejectedMessage.orEmpty(),
+                                color = TvFocusWhite.copy(alpha = 0.9f),
+                                fontFamily = AppFontFamily,
+                                fontSize = 17.sp,
+                                lineHeight = 25.sp,
+                            )
+                            Spacer(Modifier.height(22.dp))
+                            TvActionPill(
+                                text = "Buat QR Baru",
+                                modifier = Modifier.focusRequester(newQrFocus),
+                                onClick = { refreshSession() },
+                            )
+                        }
                         done -> {
                             Text(
                                 text = doneName?.takeIf { it.isNotBlank() }
@@ -476,7 +515,7 @@ fun TvPairingScreen(
                         }
                     }
 
-                    if (!hasError) {
+                    if (!hasError && !isRejected) {
                         Spacer(Modifier.height(20.dp))
                         PairingProgress(progress = progress, done = done)
                         Spacer(Modifier.height(10.dp))
@@ -501,6 +540,7 @@ fun TvPairingScreen(
 
             Text(
                 text = when {
+                    isRejected -> "Tekan OK pada “Buat QR Baru” setelah upgrade ke HelsFilm Plus"
                     hasError -> "Tekan OK pada “Coba lagi” untuk mengulang"
                     onBack != null -> "Tekan Kembali untuk keluar · OK untuk konfirmasi"
                     else -> "Layar ini akan lanjut otomatis setelah terhubung"
@@ -509,6 +549,74 @@ fun TvPairingScreen(
                 fontFamily = AppFontFamily,
                 fontSize = 13.sp,
                 modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+/**
+ * High-contrast obsidian panel shown on the TV when the backend rejects a
+ * pairing attempt because the account is still on the Free plan.
+ */
+@Composable
+private fun TvRejectedPanel() {
+    val cardShape = RoundedCornerShape(24.dp)
+    Box(
+        modifier = Modifier
+            .size(QrCardSize)
+            .clip(cardShape)
+            .background(TvCinemaCard)
+            .border(1.5.dp, LiveRed.copy(alpha = 0.6f), cardShape)
+            .drawBehind {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(LiveRed.copy(alpha = 0.18f), Color.Transparent),
+                        center = Offset(size.width * 0.5f, size.height * 0.45f),
+                        radius = size.width * 0.56f,
+                    ),
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 24.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(96.dp)
+                    .clip(CircleShape)
+                    .background(LiveRed.copy(alpha = 0.16f))
+                    .border(2.dp, LiveRed.copy(alpha = 0.7f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "✕",
+                    color = LiveRed,
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 42.sp,
+                )
+            }
+            Spacer(Modifier.height(22.dp))
+            Text(
+                text = "PAIRING DITOLAK",
+                color = TvFocusWhite,
+                fontFamily = AppFontFamily,
+                fontWeight = FontWeight.Black,
+                fontSize = 16.sp,
+                letterSpacing = 1.8.sp,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "PERLU HELSFILM PLUS",
+                color = TvCinemaCrimson,
+                fontFamily = AppFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                letterSpacing = 1.4.sp,
                 textAlign = TextAlign.Center,
             )
         }

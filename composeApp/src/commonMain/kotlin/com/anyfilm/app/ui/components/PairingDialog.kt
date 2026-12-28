@@ -83,6 +83,7 @@ private enum class PairingStep {
     Scan,
     Setup,
     Done,
+    Rejected,
 }
 
 /**
@@ -110,6 +111,8 @@ fun PairingDialog(
     var scannedToken by remember { mutableStateOf<String?>(null) }
     var tvName by remember { mutableStateOf("TV Ruang Tamu") }
     var pairedName by remember { mutableStateOf<String?>(null) }
+    var rejectedMessage by remember { mutableStateOf<String?>(null) }
+    var showVoucherDialog by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var scanResetKey by remember { mutableIntStateOf(0) }
 
@@ -117,6 +120,7 @@ fun PairingDialog(
         step = PairingStep.Scan
         busy = false
         scannedToken = null
+        rejectedMessage = null
         error = null
         scanResetKey += 1
     }
@@ -134,7 +138,11 @@ fun PairingDialog(
         scope.launch {
             try {
                 val result = client.scanPairing(token)
-                if (result.status == "failed" || result.status == "expired") {
+                if (result.status == "rejected") {
+                    rejectedMessage = result.error?.takeIf { it.isNotBlank() }
+                        ?: "Akun Anda masih Free. Upgrade ke HelsFilm Plus untuk menghubungkan perangkat TV."
+                    step = PairingStep.Rejected
+                } else if (result.status == "failed" || result.status == "expired") {
                     error = result.error?.takeIf { it.isNotBlank() } ?: if (result.status == "expired") {
                         "Sesi pairing sudah kedaluwarsa. Minta TV menampilkan QR baru."
                     } else {
@@ -152,9 +160,15 @@ fun PairingDialog(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                error = when (e) {
-                    is BackendException -> e.message?.takeIf { it.isNotBlank() } ?: "Gagal memindai QR TV. Coba lagi."
-                    else -> friendlyErrorMessage(e.message.orEmpty())
+                if (e is BackendException && e.code == "plan_required") {
+                    rejectedMessage = e.message?.takeIf { it.isNotBlank() }
+                        ?: "Akun Anda masih Free. Upgrade ke HelsFilm Plus untuk menghubungkan perangkat TV."
+                    step = PairingStep.Rejected
+                } else {
+                    error = when (e) {
+                        is BackendException -> e.message?.takeIf { it.isNotBlank() } ?: "Gagal memindai QR TV. Coba lagi."
+                        else -> friendlyErrorMessage(e.message.orEmpty())
+                    }
                 }
             } finally {
                 busy = false
@@ -172,7 +186,11 @@ fun PairingDialog(
         scope.launch {
             try {
                 val result = client.completePairing(token, tvName = cleanName)
-                if (result.status == "failed" || result.status == "expired") {
+                if (result.status == "rejected") {
+                    rejectedMessage = result.error?.takeIf { it.isNotBlank() }
+                        ?: "Akun Anda masih Free. Upgrade ke HelsFilm Plus untuk menghubungkan perangkat TV."
+                    step = PairingStep.Rejected
+                } else if (result.status == "failed" || result.status == "expired") {
                     error = result.error?.takeIf { it.isNotBlank() } ?: if (result.status == "expired") {
                         "Sesi pairing sudah kedaluwarsa. Scan ulang QR di TV."
                     } else {
@@ -187,9 +205,15 @@ fun PairingDialog(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                error = when (e) {
-                    is BackendException -> e.message?.takeIf { it.isNotBlank() } ?: "Gagal menghubungkan TV. Coba lagi."
-                    else -> friendlyErrorMessage(e.message.orEmpty())
+                if (e is BackendException && e.code == "plan_required") {
+                    rejectedMessage = e.message?.takeIf { it.isNotBlank() }
+                        ?: "Akun Anda masih Free. Upgrade ke HelsFilm Plus untuk menghubungkan perangkat TV."
+                    step = PairingStep.Rejected
+                } else {
+                    error = when (e) {
+                        is BackendException -> e.message?.takeIf { it.isNotBlank() } ?: "Gagal menghubungkan TV. Coba lagi."
+                        else -> friendlyErrorMessage(e.message.orEmpty())
+                    }
                 }
             } finally {
                 busy = false
@@ -222,6 +246,7 @@ fun PairingDialog(
                 text = when {
                     isTv -> "Pairing TV"
                     done -> "TV terhubung"
+                    step == PairingStep.Rejected -> "Ditolak — Plan Tidak Sesuai"
                     step == PairingStep.Setup -> "Siapkan TV"
                     else -> "Pairing ke TV"
                 },
@@ -281,6 +306,54 @@ fun PairingDialog(
                         )
                         Spacer(Modifier.height(Spacing.md))
                         PairingProgressBar(progress = 100)
+                    }
+
+                    step == PairingStep.Rejected -> {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(LiveRed.copy(alpha = 0.16f))
+                                .border(1.dp, LiveRed.copy(alpha = 0.45f), CircleShape)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(LiveRed),
+                            )
+                            Text(
+                                text = "PLAN TIDAK SESUAI",
+                                style = EditorialType.caption,
+                                color = LiveRed,
+                            )
+                        }
+                        Spacer(Modifier.height(Spacing.md))
+                        Text(
+                            text = rejectedMessage?.takeIf { it.isNotBlank() }
+                                ?: "Akun Anda masih Free. Upgrade ke HelsFilm Plus untuk menghubungkan perangkat TV.",
+                            style = EditorialType.bodySm,
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(Spacing.md))
+                        Button(
+                            onClick = { showVoucherDialog = true },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = JazeeraOrange,
+                                contentColor = Ink,
+                            ),
+                        ) {
+                            Text(
+                                text = "Aktifkan Voucher Plus",
+                                style = EditorialType.button,
+                            )
+                        }
                     }
 
                     step == PairingStep.Setup -> {
@@ -507,6 +580,16 @@ fun PairingDialog(
             )
         },
     )
+
+    if (showVoucherDialog) {
+        PlanVoucherDialog(
+            onDismiss = { showVoucherDialog = false },
+            onRedeemed = {
+                showVoucherDialog = false
+                resetToScan()
+            },
+        )
+    }
 }
 
 /**

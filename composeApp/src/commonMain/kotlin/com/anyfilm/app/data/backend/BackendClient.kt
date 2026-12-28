@@ -582,6 +582,35 @@ class BackendClient {
         }
     }
 
+    // ── Billing / HelsFilm Plus ─────────────────────────────────────────────
+
+    suspend fun billingStatus(): BillingStatusDto {
+        val response = call(HttpMethod.Get, "/v1/billing/status")
+        val status = BackendJson.decodeFromString(BillingStatusDto.serializer(), response.bodyAsText())
+        syncUserPlan(status)
+        return status
+    }
+
+    suspend fun redeemVoucher(code: String): BillingStatusDto {
+        val response = call(HttpMethod.Post, "/v1/billing/redeem", buildJsonObject {
+            put("code", code.trim().uppercase())
+        })
+        val status = BackendJson.decodeFromString(BillingStatusDto.serializer(), response.bodyAsText())
+        syncUserPlan(status)
+        return status
+    }
+
+    private fun syncUserPlan(status: BillingStatusDto) {
+        val current = user ?: return
+        val updated = current.copy(
+            plan = status.plan,
+            isPlus = status.isPlus,
+            planExpiresAt = status.expiresAt,
+        )
+        user = updated
+        AppStorage.putString(KEY_USER, BackendJson.encodeToString(BackendUser.serializer(), updated))
+    }
+
     // ── Notifications ───────────────────────────────────────────────────────
 
     suspend fun getNotifications(limit: Int = 50): List<BackendNotification> {
