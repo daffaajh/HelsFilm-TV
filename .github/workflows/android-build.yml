@@ -1,0 +1,144 @@
+name: HelsFilm TV APK
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
+      - 'LICENSE'
+  pull_request:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
+      - 'LICENSE'
+  workflow_dispatch:
+
+concurrency:
+  group: helsfilm-tv-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  APP_VERSION: '1.00.00'
+  APP_VERSION_CODE: '1'
+  APK_NAME: 'HelsFilm-TV-v1.00.00.apk'
+
+jobs:
+  build-apk:
+    name: Build HelsFilm TV APK & run unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK platform 37 and build-tools 37
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -1)"
+          fi
+          test -n "$SDKMANAGER" && test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests & build debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :composeApp:assembleDebug :composeApp:testDebugUnitTest --console=plain
+
+      - name: Verify debug APK
+        run: |
+          APK=composeApp/build/outputs/apk/debug/composeApp-debug.apk
+          test -f "$APK" || { echo "missing $APK"; exit 1; }
+          ls -lh "$APK"
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          "$AAPT" dump badging "$APK" | grep -E "^package:|^sdkVersion:|^targetSdkVersion:|^application-label:|uses-permission:|launchable-activity:" || true
+
+      - name: Upload unit test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HelsFilm-TV-test-report
+          path: composeApp/build/reports/tests/testDebugUnitTest
+          if-no-files-found: ignore
+
+      - name: Decode release keystore
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > /tmp/helsfilm-release.jks
+            echo "KEYSTORE_PATH=/tmp/helsfilm-release.jks" >> "$GITHUB_ENV"
+            echo "Release keystore decoded."
+          else
+            echo "KEYSTORE_B64 not set; release APK will fall back to debug signing."
+          fi
+
+      - name: Build release APK (R8)
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :composeApp:assembleRelease --console=plain
+
+      - name: Package release APK & compute SHA256
+        run: |
+          rm -f /tmp/helsfilm-release.jks
+          SRC=composeApp/build/outputs/apk/release/composeApp-release.apk
+          test -f "$SRC" || { echo "missing $SRC"; exit 1; }
+          cp "$SRC" "$APK_NAME"
+          SHA256=$(sha256sum "$APK_NAME" | awk '{print $1}')
+          echo "APK_SHA256=$SHA256" >> "$GITHUB_ENV"
+          echo "Packaged $APK_NAME (sha256=$SHA256)"
+          ls -lh "$APK_NAME"
+
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HelsFilm-TV-v1.00.00
+          path: HelsFilm-TV-v1.00.00.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release v1.00.00
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${APP_VERSION}"
+          NOTES=$(cat <<EOF
+          HelsFilm TV v${APP_VERSION}
+
+          - Dedicated Android TV / STB app (com.helsfilm.tv) with Leanback banner & D-pad UI
+          - QR pairing with HelsFilm mobile app & seamless playback handoff
+          - In-app auto-update with SHA-256 verification
+          - Unified Kualitas Video selector & smooth 100ms subtitle sync controls
+          - Built from commit ${GITHUB_SHA}
+
+          versionCode=${APP_VERSION_CODE}
+          sha256=${APK_SHA256}
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_NAME" --clobber
+            gh release edit "$TAG" --title "HelsFilm TV ${TAG}" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" "$APK_NAME" \
+              --title "HelsFilm TV ${TAG}" \
+              --notes "$NOTES" \
+              --latest
+          fi
