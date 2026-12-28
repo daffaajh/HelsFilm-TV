@@ -14,7 +14,7 @@ data class BackendUser(
     val planExpiresAt: Long? = null,
 )
 
-/** Subscription plan & HelsFilm Plus status returned by `/v1/billing/*`. */
+/** Subscription plan & HelsFilm Plus status returned by `/v1/billing`. */
 @Serializable
 data class BillingStatusDto(
     val plan: String = "free",
