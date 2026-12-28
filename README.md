@@ -1,4 +1,4 @@
-# HelsFilm TV (v1.02.00)
+# HelsFilm TV (v1.03.00)
 
 Dedicated Android TV / Set-Top Box client (`com.helsfilm.tv`) for HelsFilm, built with Compose Multiplatform and Media3 ExoPlayer.
 
@@ -13,4 +13,4 @@ Dedicated Android TV / Set-Top Box client (`com.helsfilm.tv`) for HelsFilm, buil
 
 ## Release CI
 
-GitHub Actions (`.github/workflows/android-build.yml`) runs unit tests, builds the R8-minified release APK (`HelsFilm-TV-v1.02.00.apk`), computes its SHA-256 checksum, and publishes GitHub Release `v1.02.00`.
+GitHub Actions (`.github/workflows/android-build.yml`) runs unit tests, builds the R8-minified release APK (`HelsFilm-TV-v1.03.00.apk`), computes its SHA-256 checksum, and publishes GitHub Release `v1.03.00`.

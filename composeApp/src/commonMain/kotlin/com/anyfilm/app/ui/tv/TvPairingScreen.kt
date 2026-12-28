@@ -798,7 +798,7 @@ private fun QrPanel(session: PairingInitiateResponse?, done: Boolean, failed: Bo
 private fun pairingQrPayload(session: PairingInitiateResponse): String {
     val payload = session.qrPayload.trim()
     if (payload.isNotEmpty()) return payload
-    return "helsfilm://pair?token=${session.qrToken}&server=${session.serverUrl}"
+    return "helsfilm://pair?token=${session.qrToken}"
 }
 
 /** Shown inside the QR tile when a session failed and a retry is needed. */

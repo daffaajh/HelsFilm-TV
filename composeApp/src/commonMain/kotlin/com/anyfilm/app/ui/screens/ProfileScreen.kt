@@ -104,7 +104,7 @@ import kotlinx.coroutines.launch
 private const val KEY_PROVIDER = "pref_active_provider"
 
 /** Version of this build, compared with the backend's latest version. */
-private const val CURRENT_APP_VERSION = "1.02.00"
+private const val CURRENT_APP_VERSION = "1.03.00"
 
 /** Platform string stored for devices registered by this app. */
 private val DEVICE_PLATFORM: String get() = devicePlatform()

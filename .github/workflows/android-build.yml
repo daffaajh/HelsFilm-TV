@@ -23,9 +23,9 @@ permissions:
   contents: write
 
 env:
-  APP_VERSION: '1.02.00'
-  APP_VERSION_CODE: '3'
-  APK_NAME: 'HelsFilm-TV-v1.02.00.apk'
+  APP_VERSION: '1.03.00'
+  APP_VERSION_CODE: '4'
+  APK_NAME: 'HelsFilm-TV-v1.03.00.apk'
 
 jobs:
   build-apk:
@@ -110,11 +110,11 @@ jobs:
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: HelsFilm-TV-v1.02.00
-          path: HelsFilm-TV-v1.02.00.apk
+          name: HelsFilm-TV-v1.03.00
+          path: HelsFilm-TV-v1.03.00.apk
           if-no-files-found: error
 
-      - name: Publish GitHub Release v1.02.00
+      - name: Publish GitHub Release v1.03.00
         if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -123,10 +123,9 @@ jobs:
           NOTES=$(cat <<EOF
           HelsFilm TV v${APP_VERSION}
 
-          - HelsFilm Plus plan status & D-pad voucher redemption (HELS-XXXX-XXXX) in TV Profile
-          - TV QR Pairing plan-rejected panel with "Buat QR Baru" D-pad action
-          - Offline downloads remain unrestricted for all plans
-          - Clean white-label 10-foot UI, realtime sync, multi-profile + PIN & Player Plus features
+          - Compact TV QR pairing payload (larger chunky modules for instant phone scanning)
+          - Startup background plan status refresh & clean TV pairing/voucher flow
+          - Auto-select Indonesian subtitle, hardened VTT/SRT/ASS parser, clean dubbing switch & parallel resolution discovery
           - Built from commit ${GITHUB_SHA}
 
           versionCode=${APP_VERSION_CODE}

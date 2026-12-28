@@ -51,7 +51,7 @@ private fun normalizeSubtitleText(raw: String): String {
     }
     if ('\u0000' in text) text = text.replace("\u0000", "")
     return text
-        .removePrefix("\uFEFF")
+        .replace("\uFEFF", "")
         .replace("\r\n", "\n")
         .replace('\r', '\n')
 }
@@ -99,16 +99,21 @@ private fun parseTimedCues(text: String): List<SubtitleCue> {
             first.startsWith("REGION") || first.startsWith("[")
         ) continue
         if (lines.any { it.trimStart().startsWith("Dialogue:", ignoreCase = true) }) continue
-        val timingIndex = if (lines.first().contains("-->")) 0 else 1
-        if (timingIndex >= lines.size) continue
+        val timingIndex = lines.indexOfFirst { it.contains("-->") }
+        if (timingIndex < 0) continue
         val timing = lines[timingIndex]
         val arrow = timing.indexOf("-->")
         if (arrow < 0) continue
         val start = parseTime(timing.substring(0, arrow).trim())
-        val end = parseTime(timing.substring(arrow + 3).trim().substringBefore(' ').trim())
-        val body = lines.drop(timingIndex + 1).joinToString("\n").trim()
+        val endToken = timing.substring(arrow + 3)
+            .trim()
+            .split(HORIZONTAL_SPACE_RUN, limit = 2)
+            .firstOrNull()
+            .orEmpty()
+        val end = parseTime(endToken)
+        val body = cleanCueText(lines.drop(timingIndex + 1).joinToString("\n"))
         if (start < 0 || end <= start || body.isEmpty()) continue
-        cues.add(SubtitleCue(start, end, cleanCueText(body)))
+        cues.add(SubtitleCue(start, end, body))
     }
     return cues
 }
@@ -145,6 +150,12 @@ private fun cleanCueText(text: String): String = text
     .replace(ASS_OVERRIDE_BLOCK, "")
     .replace(FORCED_LINE_BREAK, "\n")
     .replace(HARD_SPACE, " ")
+    .replace("&nbsp;", " ", ignoreCase = true)
+    .replace("&amp;", "&", ignoreCase = true)
+    .replace("&lt;", "<", ignoreCase = true)
+    .replace("&gt;", ">", ignoreCase = true)
+    .replace("&quot;", "\"", ignoreCase = true)
+    .replace("&#39;", "'", ignoreCase = true)
     .replace(HORIZONTAL_SPACE_RUN, " ")
     .trim()
 

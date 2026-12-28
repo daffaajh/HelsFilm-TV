@@ -143,6 +143,8 @@ import com.anyfilm.app.ui.tv.isTvUi
 import com.anyfilm.app.ui.tv.tvClickable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -165,6 +167,7 @@ fun PlayerScreen(
     var subtitleStreamIds by remember(request) { mutableStateOf<List<String>>(emptyList()) }
     var subtitles by remember(request) { mutableStateOf<List<MovieBoxSubtitle>>(emptyList()) }
     var selectedSubtitle by remember(request) { mutableStateOf<MovieBoxSubtitle?>(null) }
+    var userDisabledSubtitle by remember(request) { mutableStateOf(false) }
     val localSubtitleCues = remember(request) {
         request.localSubtitleFile
             .takeIf { it.isNotBlank() }
@@ -427,33 +430,40 @@ fun PlayerScreen(
                 }
             }
 
-            // Full resolution discovery: merge streams from BFF playInfo, web resolvePlay,
-            // and resourceMirrors whenever higher resolutions (up to 4K/2160p) are missing,
+            // Parallel resolution discovery: merge streams from BFF + TV + Web + mirrors
+            // concurrently via playableStreams() whenever higher resolutions are missing,
             // without delaying initial playback.
             if (ordered.none { it.resolution >= 2160 }) {
-                val extraWeb = runCatchingCancellable {
-                    SharedMovieBoxWebClient.resolvePlay(
-                        subjectId = subjectId,
-                        title = request.title,
-                        detailUrl = ex?.detailUrl,
-                        se = resolveSe,
-                        ep = resolveEp,
-                    )?.streams?.map { s ->
-                        PlayStream(
-                            format = "MP4",
-                            url = s.url,
-                            resolutions = s.resolution.toString(),
-                            size = s.size,
-                            id = s.id,
-                            codecName = s.codecName,
-                            signCookie = MovieBoxWebClient.WEB_MEDIA_COOKIE,
-                        )
-                    }.orEmpty()
-                }.getOrDefault(emptyList())
-                val extraMirrors = runCatchingCancellable {
-                    client.resourceMirrors(subjectId, se = resolveSe, ep = resolveEp)
-                        .map { it.toPlayStream() }
-                }.getOrDefault(emptyList())
+                val (extraWeb, extraMirrors) = coroutineScope {
+                    val webDeferred = async {
+                        runCatchingCancellable {
+                            SharedMovieBoxWebClient.resolvePlay(
+                                subjectId = subjectId,
+                                title = request.title,
+                                detailUrl = ex?.detailUrl,
+                                se = resolveSe,
+                                ep = resolveEp,
+                            )?.streams?.map { s ->
+                                PlayStream(
+                                    format = "MP4",
+                                    url = s.url,
+                                    resolutions = s.resolution.toString(),
+                                    size = s.size,
+                                    id = s.id,
+                                    codecName = s.codecName,
+                                    signCookie = MovieBoxWebClient.WEB_MEDIA_COOKIE,
+                                )
+                            }.orEmpty()
+                        }.getOrDefault(emptyList())
+                    }
+                    val mirrorsDeferred = async {
+                        runCatchingCancellable {
+                            client.resourceMirrors(subjectId, se = resolveSe, ep = resolveEp)
+                                .map { it.toPlayStream() }
+                        }.getOrDefault(emptyList())
+                    }
+                    webDeferred.await() to mirrorsDeferred.await()
+                }
                 if (extraWeb.isNotEmpty() || extraMirrors.isNotEmpty()) {
                     val mergedStreams = (ordered + extraWeb + extraMirrors).playableStreams()
                     if (mergedStreams.isNotEmpty()) {
@@ -619,6 +629,14 @@ fun PlayerScreen(
             status = "Stream audio-only · pindah ke ${next.label}"
         } else {
             status = "Stream ini audio-only dan tidak ada alternatif."
+        }
+    }
+
+    // Auto-select Indonesian subtitle (fallback English, then first available)
+    // unless the user explicitly turned subtitles off.
+    LaunchedEffect(subtitles, userDisabledSubtitle) {
+        if (selectedSubtitle == null && !userDisabledSubtitle && subtitles.isNotEmpty()) {
+            selectedSubtitle = pickPreferredSubtitle(subtitles)
         }
     }
 
@@ -1653,19 +1671,22 @@ fun PlayerScreen(
                 }
             }
 
-            if (subtitles.isNotEmpty()) {
+            val distinctSubtitles = subtitles.distinctBy { it.url }
+            if (distinctSubtitles.isNotEmpty()) {
                 Spacer(Modifier.height(Spacing.lg))
                 SectionEyebrow("Subtitle")
                 Spacer(Modifier.height(Spacing.md))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    item {
+                    item(key = "sub_off") {
                         ChoicePill("Off", selected = selectedSubtitle == null) {
+                            userDisabledSubtitle = true
                             selectedSubtitle = null
                             cues = emptyList()
                         }
                     }
-                    items(subtitles, key = { it.url }) { sub ->
+                    items(distinctSubtitles, key = { it.url }) { sub ->
                         ChoicePill(sub.label, selected = selectedSubtitle?.url == sub.url) {
+                            userDisabledSubtitle = false
                             selectedSubtitle = sub
                         }
                     }
@@ -1801,12 +1822,24 @@ fun PlayerScreen(
                     items(distinctDubs, key = { it.subjectId }) { dub ->
                         ChoicePill(dub.label, selected = dub.subjectId == activeSubjectId) {
                             if (dub.subjectId != activeSubjectId) {
+                                val currentPos = controller.state.positionMs.takeIf { it > 0L }
+                                    ?: lastPositionMs.takeIf { it > 0L }
+                                    ?: pendingSeekMs
+                                if (currentPos > 0L) pendingSeekMs = currentPos
+                                triedStreamUrls = emptySet()
                                 activeSubjectId = dub.subjectId
                                 activeResourceId = null
+                                streamUrl = ""
                                 streams = emptyList()
+                                hlsVariants = emptyList()
                                 subtitles = emptyList()
-                                selectedSubtitle = null
-                                cues = emptyList()
+                                if (!userDisabledSubtitle) {
+                                    selectedSubtitle = null
+                                    cues = emptyList()
+                                }
+                                loadError = null
+                                status = "Memuat audio ${dub.label}…"
+                                reload++
                             }
                         }
                     }
@@ -2902,6 +2935,17 @@ private data class QualityOption(
     val url: String,
     val stream: PlayStream? = null,
 )
+
+private fun pickPreferredSubtitle(tracks: List<MovieBoxSubtitle>): MovieBoxSubtitle? {
+    if (tracks.isEmpty()) return null
+    return tracks.firstOrNull { sub ->
+        val code = sub.lan.trim().lowercase()
+        code == "id" || code == "ind" || sub.label.contains("indo", ignoreCase = true)
+    } ?: tracks.firstOrNull { sub ->
+        val code = sub.lan.trim().lowercase()
+        code == "en" || code == "eng" || sub.label.contains("eng", ignoreCase = true)
+    } ?: tracks.firstOrNull()
+}
 
 private fun formatSubtitleOffset(offsetMs: Long): String {
     val tenths = offsetMs / 100L

@@ -6,12 +6,18 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
@@ -53,13 +59,19 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.ReaderException
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
+import kotlinx.coroutines.delay
 import java.util.EnumMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The same QR payload is not re-delivered faster than this (ms). */
 private const val SAME_CODE_COOLDOWN_MS = 2_000L
+
+/** Periodic center autofocus interval so phone cameras stay sharp on TV screens. */
+private const val AUTOFOCUS_INTERVAL_MS = 2_500L
 
 /**
  * CameraX + ZXing QR scanner. Requests CAMERA on first composition, shows a
@@ -219,6 +231,15 @@ private fun CameraPreview(
         }
     }
     val mainExecutor = remember { ContextCompat.getMainExecutor(context) }
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
+
+    LaunchedEffect(boundCamera) {
+        val camera = boundCamera ?: return@LaunchedEffect
+        while (true) {
+            triggerCenterFocus(camera)
+            delay(AUTOFOCUS_INTERVAL_MS)
+        }
+    }
 
     DisposableEffect(lifecycleOwner, previewView) {
         val disposed = AtomicBoolean(false)
@@ -249,7 +270,16 @@ private fun CameraPreview(
                         val preview = Preview.Builder().build().also { previewUseCase ->
                             previewUseCase.setSurfaceProvider(previewView.surfaceProvider)
                         }
+                        val resolutionSelector = ResolutionSelector.Builder()
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    Size(1280, 720),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                                ),
+                            )
+                            .build()
                         val analysis = ImageAnalysis.Builder()
+                            .setResolutionSelector(resolutionSelector)
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
                             .build()
@@ -262,7 +292,9 @@ private fun CameraPreview(
                             },
                         )
                         cameraProvider.unbindAll()
-                        cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+                        val camera = cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+                        boundCamera = camera
+                        triggerCenterFocus(camera)
                     } catch (_: Exception) {
                         if (!disposed.get()) latestOnError.value()
                     }
@@ -273,6 +305,7 @@ private fun CameraPreview(
 
         onDispose {
             disposed.set(true)
+            boundCamera = null
             runCatching { provider?.unbindAll() }
             analysisExecutor.shutdown()
         }
@@ -301,8 +334,19 @@ private class QrCodeAnalyzer(
     }
     private var yPlane = ByteArray(0)
     private var rotated = ByteArray(0)
+    private var frameCount = 0
     private var lastText: String? = null
     private var lastAt = 0L
+
+    private fun tryDecode(bitmap: BinaryBitmap): String = try {
+        reader.decodeWithState(bitmap).text?.trim().orEmpty()
+    } catch (_: ReaderException) {
+        ""
+    } catch (_: RuntimeException) {
+        ""
+    } finally {
+        reader.reset()
+    }
 
     override fun analyze(image: ImageProxy) {
         try {
@@ -346,17 +390,33 @@ private class QrCodeAnalyzer(
                 }
             }
 
+            val frame = ++frameCount
             val source = PlanarYUVLuminanceSource(
                 data, dataWidth, dataHeight, 0, 0, dataWidth, dataHeight, false,
             )
-            val text = try {
-                reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text?.trim().orEmpty()
-            } catch (_: ReaderException) {
-                ""
-            } catch (_: RuntimeException) {
-                ""
-            } finally {
-                reader.reset()
+            // Multi-pass ZXing decoding for instant TV-screen scanning:
+            // 1. Standard HybridBinarizer
+            // 2. GlobalHistogramBinarizer (glowing high-contrast TV screens in dark rooms)
+            // 3. Every 2nd frame: centered 65% crop (zooms into TV QR from 1.5-2m away)
+            // 4. Every 3rd frame: inverted luminance (handles glare/reflection)
+            var text = tryDecode(BinaryBitmap(HybridBinarizer(source)))
+            if (text.isEmpty()) {
+                text = tryDecode(BinaryBitmap(GlobalHistogramBinarizer(source)))
+            }
+            if (text.isEmpty() && frame % 2 == 0) {
+                val cropW = (dataWidth * 65) / 100
+                val cropH = (dataHeight * 65) / 100
+                val left = (dataWidth - cropW) / 2
+                val top = (dataHeight - cropH) / 2
+                if (cropW > 0 && cropH > 0) {
+                    val cropped = PlanarYUVLuminanceSource(
+                        data, dataWidth, dataHeight, left, top, cropW, cropH, false,
+                    )
+                    text = tryDecode(BinaryBitmap(HybridBinarizer(cropped)))
+                }
+            }
+            if (text.isEmpty() && frame % 3 == 0) {
+                text = tryDecode(BinaryBitmap(HybridBinarizer(source.invert())))
             }
             if (text.isEmpty()) return
 
@@ -427,5 +487,20 @@ private class QrCodeAnalyzer(
                 dst[(width - 1 - x) * height + y] = src[row + x]
             }
         }
+    }
+}
+
+/** Triggers center autofocus and auto-exposure for sharp TV-screen QR scanning. */
+private fun triggerCenterFocus(camera: Camera) {
+    runCatching {
+        val factory = SurfaceOrientedMeteringPointFactory(1f, 1f)
+        val centerPoint = factory.createPoint(0.5f, 0.5f)
+        val action = FocusMeteringAction.Builder(
+            centerPoint,
+            FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
+        )
+            .setAutoCancelDuration(3, TimeUnit.SECONDS)
+            .build()
+        camera.cameraControl.startFocusAndMetering(action)
     }
 }

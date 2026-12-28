@@ -9,6 +9,8 @@ import com.anyfilm.app.data.download.isHttpsUrl
 import com.anyfilm.app.data.download.isSafeDocumentName
 import com.anyfilm.app.data.download.sanitizeDownloadTitle
 import com.anyfilm.app.data.network.DohProvider
+import com.anyfilm.app.data.subtitle.parseSubtitleCues
+import com.anyfilm.app.ui.components.parsePairingQrToken
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -82,5 +84,29 @@ class AndroidPortTest {
         assertEquals(DohProvider.Off, DohProvider.fromName("OFF"))
         assertNull(DohProvider.fromName("unknown"))
         assertFalse(DohProvider.Off.enabled)
+    }
+
+    @Test
+    fun subtitleParserHandlesBomCrlfVttSettingsAndTags() {
+        val raw = "\uFEFFWEBVTT\r\n\r\n" +
+            "cue-1\r\n" +
+            "00:00:01.000 --> 00:00:03.500\talign:start position:10%\r\n" +
+            "{\\an8}<i>Halo</i> <font color=\"#fff\">Dunia</font> &amp; TV\r\n\r\n" +
+            "2\r\n" +
+            "00:00:04,000 --> 00:00:05,000\r\n" +
+            "<i></i>\r\n"
+        val cues = parseSubtitleCues(raw)
+        assertEquals(1, cues.size)
+        assertEquals(1_000L, cues[0].startMs)
+        assertEquals(3_500L, cues[0].endMs)
+        assertEquals("Halo Dunia & TV", cues[0].text)
+    }
+
+    @Test
+    fun pairingQrParserAcceptsCompactTokenPayload() {
+        val token = "AbCdEfGhIjKlMnOpQrStUvWx123456"
+        assertEquals(token, parsePairingQrToken("helsfilm://pair?token=$token"))
+        assertEquals(token, parsePairingQrToken("helsfilm://pair?token=$token&server=https://example.com"))
+        assertNull(parsePairingQrToken("https://example.com/pair?token=$token"))
     }
 }

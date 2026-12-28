@@ -207,6 +207,12 @@ private fun AppContent(tv: Boolean) {
                 realtimeBanner = null
                 return@LaunchedEffect
             }
+            // Refresh cached user.plan / isPlus in background so previously
+            // logged-in accounts reflect plan upgrades or expirations right away.
+            launch {
+                runCatching { SharedBackendClient.billingStatus() }
+                    .onFailure { if (it is CancellationException) throw it }
+            }
             try {
                 SyncService.start()
                 RealtimeHub.start()
