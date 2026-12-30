@@ -23,9 +23,9 @@ permissions:
   contents: write
 
 env:
-  APP_VERSION: '1.03.00'
-  APP_VERSION_CODE: '4'
-  APK_NAME: 'HelsFilm-TV-v1.03.00.apk'
+  APP_VERSION: '1.04.01'
+  APP_VERSION_CODE: '5'
+  APK_NAME: 'HelsFilm-TV-v1.04.01.apk'
 
 jobs:
   build-apk:
@@ -110,11 +110,11 @@ jobs:
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: HelsFilm-TV-v1.03.00
-          path: HelsFilm-TV-v1.03.00.apk
+          name: HelsFilm-TV-v1.04.01
+          path: HelsFilm-TV-v1.04.01.apk
           if-no-files-found: error
 
-      - name: Publish GitHub Release v1.03.00
+      - name: Publish GitHub Release v1.04.01
         if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -123,9 +123,9 @@ jobs:
           NOTES=$(cat <<EOF
           HelsFilm TV v${APP_VERSION}
 
-          - Compact TV QR pairing payload (larger chunky modules for instant phone scanning)
-          - Startup background plan status refresh & clean TV pairing/voucher flow
-          - Auto-select Indonesian subtitle, hardened VTT/SRT/ASS parser, clean dubbing switch & parallel resolution discovery
+          - Remote TV playback command listener (Play/Pause, -10s/+10s, Prev/Next Ep) & activeTitle on paired devices
+          - Watch Party (Nonton Bareng) realtime room creation, join & playback sync
+          - Smart Downloads Wi-Fi (Plus), EP BARU Watchlist badge & parallel multi-source resolution discovery
           - Built from commit ${GITHUB_SHA}
 
           versionCode=${APP_VERSION_CODE}

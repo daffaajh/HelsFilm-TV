@@ -21,8 +21,8 @@ private const val READ_TIMEOUT_MS = 30_000
 private const val UPDATE_DIR_NAME = "updates"
 private const val UPDATE_APK_NAME = "helsfilm-update.apk"
 
-private const val CURRENT_APP_VERSION = "1.03.00"
-private const val CURRENT_VERSION_CODE = 4
+private const val CURRENT_APP_VERSION = "1.04.01"
+private const val CURRENT_VERSION_CODE = 5
 
 actual object AppUpdater {
     actual fun currentVersionName(): String {

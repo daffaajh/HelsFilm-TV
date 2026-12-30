@@ -19,6 +19,9 @@ internal object PipState {
     var playing: Boolean = false
 
     @Volatile
+    var backgroundAudio: Boolean = false
+
+    @Volatile
     var width: Int = 16
 
     @Volatile

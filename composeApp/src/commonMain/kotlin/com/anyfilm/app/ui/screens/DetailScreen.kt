@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anyfilm.app.data.AppStorage
 import com.anyfilm.app.data.DubOption
 import com.anyfilm.app.data.Movie
 import com.anyfilm.app.data.MovieDetail
@@ -51,6 +53,7 @@ import com.anyfilm.app.data.PlaybackRequest
 import com.anyfilm.app.data.Provider
 import com.anyfilm.app.data.SyncService
 import com.anyfilm.app.data.WatchHistory
+import com.anyfilm.app.data.backend.BackendDevice
 import com.anyfilm.app.data.backend.SharedBackendClient
 import com.anyfilm.app.data.download.DownloadJob
 import com.anyfilm.app.data.download.DownloadStatus
@@ -70,6 +73,7 @@ import com.anyfilm.app.theme.EditorialType
 import com.anyfilm.app.theme.Ink
 import com.anyfilm.app.theme.LiveRed
 import com.anyfilm.app.theme.Spacing
+import com.anyfilm.app.theme.Success
 import com.anyfilm.app.theme.TvCinemaCard
 import com.anyfilm.app.theme.TvCinemaCardRaised
 import com.anyfilm.app.theme.TvCinemaCrimson
@@ -87,6 +91,7 @@ import com.anyfilm.app.ui.components.ErrorBlock
 import com.anyfilm.app.ui.components.friendlyErrorMessage
 import com.anyfilm.app.ui.components.LoadingBlock
 import com.anyfilm.app.ui.components.NetworkImage
+import com.anyfilm.app.ui.components.PlanVoucherDialog
 import com.anyfilm.app.ui.components.PlayMark
 import com.anyfilm.app.ui.components.PosterCard
 import com.anyfilm.app.ui.formatBytes
@@ -145,7 +150,24 @@ fun DetailScreen(
     var watchlistSaved by remember(movie.id) { mutableStateOf(false) }
     var watchlistBusy by remember(movie.id) { mutableStateOf(false) }
     var watchlistMessage by remember(movie.id) { mutableStateOf<String?>(null) }
+    var onlineTvs by remember(movie.id) { mutableStateOf<List<BackendDevice>>(emptyList()) }
+    var tvPickerOpen by remember(movie.id) { mutableStateOf(false) }
+    var tvHandoffBusy by remember(movie.id) { mutableStateOf(false) }
+    var tvHandoffMessage by remember(movie.id) { mutableStateOf<String?>(null) }
+    var planDialogOpen by remember(movie.id) { mutableStateOf(false) }
+    var batchDownloadBusy by remember(movie.id) { mutableStateOf(false) }
+    var batchDownloadStatus by remember(movie.id) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(movie.id) {
+        if (!SharedBackendClient.isLoggedIn) return@LaunchedEffect
+        val myId = SharedBackendClient.currentDevice?.id
+        onlineTvs = runCatching {
+            SharedBackendClient.listDevices().filter {
+                it.online && it.id != myId && (it.supportsTv || it.platform.contains("tv", ignoreCase = true))
+            }
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+    }
 
     // Initial bookmark label: is this title already in the account's watchlist?
     // Re-runs whenever SyncService receives a realtime library_updated event.
@@ -202,6 +224,10 @@ fun DetailScreen(
                         ?: ex.seNum
                     seasons = parsed.ifEmpty {
                         if (fallbackEp > 0) listOf(MovieBoxSeason(1, fallbackEp)) else emptyList()
+                    }
+                    val totalEps = seasons.sumOf { it.maxEp }.takeIf { it > 0 } ?: movie.episodeCount
+                    if (totalEps > 0) {
+                        AppStorage.putString("seen_ep_count_${movie.id}", totalEps.toString())
                     }
                     // Restore last-watched season/episode from local history when available.
                     val lastEntry = WatchHistory.entries
@@ -392,6 +418,115 @@ fun DetailScreen(
             } finally {
                 resolvingPlay = false
                 resolvingEpisode = null
+            }
+        }
+    }
+
+    fun sendToTv(target: BackendDevice) {
+        if (tvHandoffBusy) return
+        tvHandoffBusy = true
+        tvHandoffMessage = null
+        val resumeMs = WatchHistory.resumeFor(activeSubjectId, activeSeason, selectedEpisode)?.positionMs ?: 0L
+        scope.launch {
+            try {
+                SharedBackendClient.handoffTo(
+                    targetDeviceId = target.id,
+                    title = detail?.movie?.title ?: movie.title,
+                    positionMs = resumeMs,
+                    posterUrl = detail?.movie?.posterUrl ?: movie.posterUrl,
+                    durationMs = 0L,
+                    subjectId = activeSubjectId,
+                    se = if (isSeries) activeSeason else null,
+                    ep = if (isSeries) selectedEpisode else null,
+                    isSeries = isSeries,
+                    provider = movie.provider.name,
+                )
+                tvPickerOpen = false
+                tvHandoffMessage = "Memutar di ${target.name} ✓"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                tvHandoffMessage = friendlyErrorMessage(e.message.orEmpty())
+            } finally {
+                tvHandoffBusy = false
+            }
+        }
+    }
+
+    fun startPutarDiTv() {
+        if (tvHandoffBusy) return
+        if (SharedBackendClient.currentUser?.isPlus != true) {
+            planDialogOpen = true
+            return
+        }
+        scope.launch {
+            tvHandoffBusy = true
+            tvHandoffMessage = null
+            val myId = SharedBackendClient.currentDevice?.id
+            val freshTvs = try {
+                SharedBackendClient.listDevices().filter {
+                    it.online && it.id != myId && (it.supportsTv || it.platform.contains("tv", ignoreCase = true))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                tvHandoffMessage = friendlyErrorMessage(e.message.orEmpty())
+                tvHandoffBusy = false
+                return@launch
+            }
+            onlineTvs = freshTvs
+            tvHandoffBusy = false
+            when {
+                freshTvs.isEmpty() -> tvHandoffMessage = "Tidak ada TV online saat ini. Buka aplikasi HelsFilm TV terlebih dahulu."
+                freshTvs.size == 1 -> sendToTv(freshTvs.first())
+                else -> tvPickerOpen = true
+            }
+        }
+    }
+
+    fun queueSeasonDownload(season: Int, totalEpisodes: Int, subjectId: String, resourceId: String?) {
+        if (batchDownloadBusy) return
+        if (SharedBackendClient.currentUser?.isPlus != true) {
+            planDialogOpen = true
+            return
+        }
+        batchDownloadBusy = true
+        batchDownloadStatus = "Menyiapkan unduhan Season $season ($totalEpisodes episode)…"
+        scope.launch {
+            var queued = 0
+            try {
+                var rid = resourceId
+                if (rid == null) {
+                    rid = runCatching { SharedMovieBoxClient.detailExtras(subjectId).resourceId }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrNull()
+                }
+                for (ep in 1..totalEpisodes) {
+                    batchDownloadStatus = "Mengantrekan S${season}E$ep ($ep/$totalEpisodes)…"
+                    val media = if (rid != null) resolve(season, ep, subjectId, rid) else null
+                    val target = media?.let { downloadChoices(it).firstOrNull() } ?: continue
+                    val epTitle = "${movie.title} S${season}E$ep"
+                    DownloadStore.start(
+                        title = epTitle,
+                        url = target.url,
+                        headers = mediaHeaders(target.cookie, target.url),
+                        key = "$subjectId-S${season}E$ep",
+                        subtitleUrl = null,
+                        preferredHeight = target.preferredHeight,
+                    )
+                    queued++
+                }
+                batchDownloadStatus = if (queued > 0) {
+                    "$queued episode Season $season masuk antrean unduhan ✓"
+                } else {
+                    "Tidak ada sumber MP4 yang tersedia untuk Season $season."
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                batchDownloadStatus = friendlyErrorMessage(e.message.orEmpty())
+            } finally {
+                batchDownloadBusy = false
             }
         }
     }
@@ -715,6 +850,38 @@ fun DetailScreen(
                                     maxLines = 1,
                                 )
                             }
+
+                            if (SharedBackendClient.isLoggedIn) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF2563EB).copy(alpha = 0.20f))
+                                        .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                                        .clickable(enabled = !tvHandoffBusy) { startPutarDiTv() },
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (tvHandoffBusy) "Mengirim…" else "Putar di TV",
+                                        style = EditorialType.caption.copy(fontWeight = FontWeight.Bold),
+                                        color = Color(0xFF60A5FA),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+
+                        tvHandoffMessage?.let { msg ->
+                            Spacer(Modifier.height(Spacing.xs))
+                            Text(
+                                text = msg,
+                                style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (msg.contains("✓")) Success else TvCinemaMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
 
                         val watchlistNote = watchlistMessage
@@ -997,6 +1164,38 @@ fun DetailScreen(
                                                 DarkPill("Lihat Downloads") { onGoDownloads() }
                                             }
                                         }
+                                        if (isSeries && downloadEpisodeCount > 1) {
+                                            Spacer(Modifier.height(Spacing.sm))
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                DarkPill(
+                                                    text = if (batchDownloadBusy) {
+                                                        "Mengantrekan…"
+                                                    } else {
+                                                        "Unduh 1 Season ($downloadEpisodeCount ep)"
+                                                    },
+                                                ) {
+                                                    if (!batchDownloadBusy) {
+                                                        queueSeasonDownload(
+                                                            season = downloadSeason,
+                                                            totalEpisodes = downloadEpisodeCount,
+                                                            subjectId = downloadSubjectId,
+                                                            resourceId = downloadResourceId,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            batchDownloadStatus?.let { notice ->
+                                                Spacer(Modifier.height(Spacing.xs))
+                                                Text(
+                                                    text = notice,
+                                                    style = EditorialType.caption,
+                                                    color = if (notice.contains("✓")) Success else TvCinemaMuted,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1186,6 +1385,68 @@ fun DetailScreen(
                 }
             }
         }
+    }
+
+    if (tvPickerOpen) {
+        AlertDialog(
+            onDismissRequest = { if (!tvHandoffBusy) tvPickerOpen = false },
+            containerColor = TvCinemaCard,
+            title = {
+                Text("Putar di TV", style = EditorialType.headlineSm.copy(fontWeight = FontWeight.Bold), color = TvFocusWhite)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    Text(
+                        text = "Pilih perangkat TV yang sedang online:",
+                        style = EditorialType.caption,
+                        color = TvCinemaMuted,
+                    )
+                    onlineTvs.forEach { tv ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(TvCinemaCardRaised)
+                                .border(1.dp, TvCinemaStrokeMed, RoundedCornerShape(10.dp))
+                                .clickable(enabled = !tvHandoffBusy) { sendToTv(tv) }
+                                .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = tv.name.ifBlank { "TV" },
+                                    style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TvFocusWhite,
+                                )
+                                Text(
+                                    text = "Online",
+                                    style = EditorialType.caption,
+                                    color = Success,
+                                )
+                            }
+                            Text("Putar ›", style = EditorialType.caption.copy(fontWeight = FontWeight.Bold), color = Color(0xFF60A5FA))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Text(
+                    text = "Tutup",
+                    style = EditorialType.button,
+                    color = TvCinemaMuted,
+                    modifier = Modifier
+                        .clickable(enabled = !tvHandoffBusy) { tvPickerOpen = false }
+                        .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+                )
+            },
+        )
+    }
+
+    if (planDialogOpen) {
+        PlanVoucherDialog(
+            onDismiss = { planDialogOpen = false },
+            onRedeemed = { planDialogOpen = false },
+        )
     }
 }
 

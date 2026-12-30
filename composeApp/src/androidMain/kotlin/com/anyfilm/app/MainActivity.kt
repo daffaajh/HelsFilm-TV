@@ -49,8 +49,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        // Home / Recents while a video is playing: keep it visible in PiP.
-        enterPipIfPlaying()
+        // Home / Recents while a video is playing: keep it visible in PiP
+        // unless Audio Background Mode (Plus) is enabled.
+        if (!PipState.backgroundAudio) {
+            enterPipIfPlaying()
+        }
     }
 
     override fun onStart() {

@@ -423,6 +423,79 @@ class BackendClient {
             ?: throw BackendException(502, "invalid_response", "Respons handoff tidak berisi sesi")
     }
 
+    /** Sends a remote playback command (toggle/play/pause/seek_delta/next_ep/prev_ep) to a paired TV. */
+    suspend fun sendRemoteCommand(
+        targetDeviceId: String,
+        command: String,
+        deltaMs: Long = 0L,
+    ): Boolean = attempt {
+        val deviceId = requireDeviceId()
+        call(HttpMethod.Post, "/v1/playback/remote", buildJsonObject {
+            put("deviceId", deviceId)
+            put("targetDeviceId", targetDeviceId)
+            put("command", command)
+            if (deltaMs != 0L) put("deltaMs", deltaMs)
+        })
+    }
+
+    // ── Watch Party (Nonton Bareng) ─────────────────────────────────────────
+
+    suspend fun createWatchParty(
+        title: String,
+        subjectId: String,
+        se: Int,
+        ep: Int,
+        positionMs: Long,
+    ): WatchPartyRoomDto {
+        val deviceId = requireDeviceId()
+        val response = call(HttpMethod.Post, "/v1/watch-party/create", buildJsonObject {
+            put("deviceId", deviceId)
+            put("title", title.take(200))
+            put("subjectId", subjectId.take(100))
+            put("se", se)
+            put("ep", ep)
+            put("positionMs", positionMs.coerceAtLeast(0L))
+        })
+        return parseWatchPartyRoom(response.bodyAsText())
+    }
+
+    suspend fun joinWatchParty(code: String): WatchPartyRoomDto {
+        val deviceId = requireDeviceId()
+        val response = call(HttpMethod.Post, "/v1/watch-party/join", buildJsonObject {
+            put("deviceId", deviceId)
+            put("code", code.trim().uppercase())
+        })
+        return parseWatchPartyRoom(response.bodyAsText())
+    }
+
+    suspend fun syncWatchParty(code: String, action: String, positionMs: Long) {
+        val deviceId = requireDeviceId()
+        val response = call(HttpMethod.Post, "/v1/watch-party/sync", buildJsonObject {
+            put("deviceId", deviceId)
+            put("code", code.trim().uppercase())
+            put("action", action)
+            put("positionMs", positionMs.coerceAtLeast(0L))
+        })
+        discard(response)
+    }
+
+    suspend fun leaveWatchParty(code: String) {
+        val deviceId = requireDeviceId()
+        val response = call(HttpMethod.Post, "/v1/watch-party/leave", buildJsonObject {
+            put("deviceId", deviceId)
+            put("code", code.trim().uppercase())
+        })
+        discard(response)
+    }
+
+    private fun parseWatchPartyRoom(raw: String): WatchPartyRoomDto {
+        val text = raw.trim()
+        if (text.isEmpty()) return WatchPartyRoomDto()
+        val elem = BackendJson.parseToJsonElement(text)
+        val obj = (elem as? JsonObject)?.get("room") ?: elem
+        return BackendJson.decodeFromString(WatchPartyRoomDto.serializer(), obj.toString())
+    }
+
     // ── TV pairing ──────────────────────────────────────────────────────────
 
     /**

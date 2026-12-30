@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import com.anyfilm.app.data.AppStorage
 import com.anyfilm.app.data.Movie
 import com.anyfilm.app.data.Provider
+import com.anyfilm.app.data.SyncService
 import com.anyfilm.app.data.WatchEntry
 import com.anyfilm.app.data.WatchHistory
 import com.anyfilm.app.data.provider.MovieBoxSection
@@ -170,6 +171,15 @@ private fun Throwable?.failureMessage(fallback: String): String? =
 private fun Movie.sameAs(other: Movie?): Boolean =
     other != null && provider == other.provider && id == other.id
 
+/** True when [movie] is in the user's Watchlist and has more episodes than last seen in Detail. */
+internal fun hasNewEpisodeBadge(movie: Movie, watchlistIds: Set<String>): Boolean {
+    if (movie.id !in watchlistIds) return false
+    val epCount = movie.episodeCount
+    if (epCount <= 0) return false
+    val seen = AppStorage.getString("seen_ep_count_${movie.id}")?.toIntOrNull() ?: return false
+    return epCount > seen
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -258,6 +268,9 @@ fun HomeScreen(
             .filter { it.title.isNotBlank() && (it.subjectId.isNotBlank() || it.streamUrl.isNotBlank()) }
             .distinctBy { it.key.ifBlank { "${it.subjectId}:${it.se}:${it.ep}:${it.streamUrl}" } }
     }
+    val watchlistIds = remember(SyncService.libraryVersion, SyncService.watchlistIds.size) {
+        SyncService.watchlistIds.toSet()
+    }
 
     PullToRefreshBox(
         isRefreshing = refreshing,
@@ -337,6 +350,7 @@ fun HomeScreen(
                                     title = block.title,
                                     movies = block.movies,
                                     hero = hero,
+                                    watchlistIds = watchlistIds,
                                     onOpen = onOpen,
                                     expanded = block.key in expandedBlocks,
                                     onToggleExpanded = {
@@ -348,6 +362,7 @@ fun HomeScreen(
                                     title = block.title,
                                     movies = block.movies,
                                     hero = hero,
+                                    watchlistIds = watchlistIds,
                                     onOpen = onOpen,
                                     expanded = block.key in expandedBlocks,
                                     onToggleExpanded = {
@@ -584,6 +599,7 @@ private fun RailSection(
     title: String,
     movies: List<Movie>,
     hero: Movie?,
+    watchlistIds: Set<String>,
     onOpen: (Movie) -> Unit,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
@@ -604,7 +620,12 @@ private fun RailSection(
         )
         Spacer(Modifier.height(Spacing.md))
         if (expanded) {
-            ExpandedSection(movies = railItems, onOpen = onOpen, onCollapse = onToggleExpanded)
+            ExpandedSection(
+                movies = railItems,
+                watchlistIds = watchlistIds,
+                onOpen = onOpen,
+                onCollapse = onToggleExpanded,
+            )
         }
     }
     if (!expanded) {
@@ -620,6 +641,7 @@ private fun RailSection(
                     title = item.title,
                     meta = item.year.orEmpty(),
                     posterUrl = item.posterUrl,
+                    showNewEpisodeBadge = hasNewEpisodeBadge(item, watchlistIds),
                     onClick = { onOpen(item) },
                 )
             }
@@ -633,6 +655,7 @@ private fun MobilePosterCard(
     title: String,
     meta: String,
     posterUrl: String,
+    showNewEpisodeBadge: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -655,6 +678,13 @@ private fun MobilePosterCard(
                 )
             } else {
                 PlayMark(Modifier.size(22.dp), tint = TvCinemaMuted)
+            }
+            if (showNewEpisodeBadge) {
+                NewEpisodePillBadge(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp),
+                )
             }
         }
         Spacer(Modifier.height(Spacing.xs))
@@ -684,6 +714,7 @@ private fun RankingSection(
     title: String,
     movies: List<Movie>,
     hero: Movie?,
+    watchlistIds: Set<String>,
     onOpen: (Movie) -> Unit,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
@@ -703,7 +734,12 @@ private fun RankingSection(
         )
         Spacer(Modifier.height(Spacing.md))
         if (expanded) {
-            ExpandedSection(movies = ranked, onOpen = onOpen, onCollapse = onToggleExpanded)
+            ExpandedSection(
+                movies = ranked,
+                watchlistIds = watchlistIds,
+                onOpen = onOpen,
+                onCollapse = onToggleExpanded,
+            )
         } else {
             val containerShape = RoundedCornerShape(14.dp)
             Column(
@@ -826,6 +862,7 @@ private fun SectionHeader(
 @Composable
 private fun ExpandedSection(
     movies: List<Movie>,
+    watchlistIds: Set<String>,
     onOpen: (Movie) -> Unit,
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier,
@@ -846,6 +883,7 @@ private fun ExpandedSection(
                     row.forEach { item ->
                         GridPosterTile(
                             item = item,
+                            showNewEpisodeBadge = hasNewEpisodeBadge(item, watchlistIds),
                             onClick = { onOpen(item) },
                             modifier = Modifier.weight(1f),
                         )
@@ -863,6 +901,7 @@ private fun ExpandedSection(
 @Composable
 private fun GridPosterTile(
     item: Movie,
+    showNewEpisodeBadge: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -881,6 +920,13 @@ private fun GridPosterTile(
                 modifier = Modifier.fillMaxSize(),
                 contentDescription = item.title,
             )
+            if (showNewEpisodeBadge) {
+                NewEpisodePillBadge(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(5.dp),
+                )
+            }
         }
         Spacer(Modifier.height(Spacing.xs))
         Text(
@@ -900,6 +946,24 @@ private fun GridPosterTile(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+/** Crisp blue "EP BARU" pill badge shown on Watchlist series with newly released episodes. */
+@Composable
+internal fun NewEpisodePillBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(Color(0xFF2563EB))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = "EP BARU",
+            style = EditorialType.labelBlack.copy(fontSize = 9.sp, lineHeight = 12.sp, letterSpacing = 0.6.sp),
+            color = TvFocusWhite,
+            maxLines = 1,
+        )
     }
 }
 

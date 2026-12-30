@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anyfilm.app.data.AppStorage
 import com.anyfilm.app.data.RealtimeEvent
 import com.anyfilm.app.data.RealtimeHub
 import com.anyfilm.app.data.SyncService
@@ -88,6 +89,7 @@ private val TvDeviceRowShape = RoundedCornerShape(14.dp)
 private val TvDeviceIconShape = RoundedCornerShape(12.dp)
 private val TvCurrentRowFill = Color(0xFF261B1A)
 private const val DEVICE_REFRESH_MS = 10_000L
+private const val TV_SMART_DOWNLOADS_KEY = "pref_smart_downloads_wifi"
 
 // The TV top bar grabs the active tab ~80ms after composition; the account
 // content requests its own focus slightly later so the remote lands inside the
@@ -101,6 +103,7 @@ private data class TvAccountDevice(
     val name: String,
     val platform: String,
     val online: Boolean,
+    val activeTitle: String? = null,
 )
 
 /**
@@ -155,6 +158,9 @@ fun TvProfileScreen(
     var storageOptions by remember { mutableStateOf(emptyList<StorageOption>()) }
     var activeStorageId by remember { mutableStateOf("") }
     var storageRefreshKey by remember { mutableStateOf(0) }
+    var smartDownloadsEnabled by remember {
+        mutableStateOf(AppStorage.getString(TV_SMART_DOWNLOADS_KEY) == "1")
+    }
 
     val refreshFocus = remember { FocusRequester() }
     val logoutFocus = remember { FocusRequester() }
@@ -195,6 +201,7 @@ fun TvProfileScreen(
                     name = device.name.ifBlank { "Perangkat" },
                     platform = device.platform,
                     online = device.online,
+                    activeTitle = device.activeTitle,
                 )
             }
         } catch (cancelled: CancellationException) {
@@ -308,6 +315,21 @@ fun TvProfileScreen(
                     modifier = Modifier.width(360.dp),
                 )
             }
+            Spacer(Modifier.height(22.dp))
+            TvSmartDownloadsCard(
+                isPlus = isPlus,
+                enabled = smartDownloadsEnabled,
+                onToggle = {
+                    if (!isPlus) {
+                        planDialogOpen = true
+                    } else {
+                        val next = !smartDownloadsEnabled
+                        smartDownloadsEnabled = next
+                        AppStorage.putString(TV_SMART_DOWNLOADS_KEY, if (next) "1" else "0")
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
             if (DownloadStorageManager.isSupported) {
                 Spacer(Modifier.height(22.dp))
                 TvStorageCard(
@@ -630,6 +652,16 @@ private fun TvDeviceRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (!device.activeTitle.isNullOrBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "Sedang memutar: ${device.activeTitle}",
+                    style = EditorialType.bodySm.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
+                    color = Color(0xFF3B82F6),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Spacer(Modifier.width(12.dp))
         TvPresencePill(online = device.online)
@@ -928,6 +960,79 @@ private fun TvSessionCard(
             style = EditorialType.bodySm.copy(fontSize = 13.sp, lineHeight = 18.sp),
             color = TvCinemaMuted,
         )
+    }
+}
+
+// ── Smart Downloads (Wi-Fi) card ─────────────────────────────────────────
+
+@Composable
+private fun TvSmartDownloadsCard(
+    isPlus: Boolean,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val active = isPlus && enabled
+    Row(
+        modifier = modifier
+            .tvClickable(
+                shape = TvAccountCardShape,
+                focusScale = 1.02f,
+                glowColor = TvFocusWhite,
+                role = Role.Button,
+                onClickLabel = "Smart Downloads Wi-Fi",
+                onClick = onToggle,
+            )
+            .clip(TvAccountCardShape)
+            .background(TvCinemaCard)
+            .border(
+                1.dp,
+                if (active) Color(0xFF3B82F6).copy(alpha = 0.65f) else TvCinemaStroke,
+                TvAccountCardShape,
+            )
+            .padding(horizontal = 22.dp, vertical = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = "Smart Downloads (Wi-Fi)",
+                style = EditorialType.headlineSm.copy(fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold),
+                color = TvFocusWhite,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = if (isPlus) {
+                    "Unduh otomatis episode berikutnya saat terhubung Wi-Fi"
+                } else {
+                    "Khusus HelsFilm Plus · Tekan untuk aktifkan voucher"
+                },
+                style = EditorialType.bodySm.copy(fontSize = 14.sp, lineHeight = 19.sp),
+                color = TvCinemaMuted,
+            )
+        }
+        Spacer(Modifier.width(16.dp))
+        Box(
+            modifier = Modifier
+                .clip(TvPillShape)
+                .background(if (active) Color(0xFF2563EB).copy(alpha = 0.22f) else TvCinemaCardRaised)
+                .border(
+                    1.dp,
+                    if (active) Color(0xFF3B82F6) else TvCinemaStrokeMed,
+                    TvPillShape,
+                )
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Text(
+                text = when {
+                    !isPlus -> "PLUS"
+                    active -> "AKTIF"
+                    else -> "MATI"
+                },
+                style = EditorialType.bodySm.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                color = if (active) Color(0xFF60A5FA) else TvCinemaMuted,
+                maxLines = 1,
+            )
+        }
     }
 }
 

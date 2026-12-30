@@ -74,8 +74,8 @@ extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
         applicationId = "com.helsfilm.tv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.03.00"
+        versionCode = 5
+        versionName = "1.04.01"
     }
 
     sourceSets["main"].manifest.srcFile("src/androidMain/AndroidManifest.xml")

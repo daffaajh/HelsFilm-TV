@@ -20,6 +20,7 @@ data class Movie(
     val year: String?,
     val posterUrl: String,
     val provider: Provider = Provider.MovieBox,
+    val episodeCount: Int = 0,
 )
 
 enum class Provider { MovieBox, AniFam }

@@ -40,6 +40,10 @@ data class MovieBoxSubject(
     val horizontalCover: JsonElement? = null,
     val banner: JsonElement? = null,
     val image: JsonElement? = null,
+    val episodeCount: Int = 0,
+    val maxEp: Int = 0,
+    val totalEpisode: Int = 0,
+    val latestEpisode: Int = 0,
 ) {
     val mediaId: String get() = subjectId.ifBlank { id }
 
@@ -92,6 +96,7 @@ fun MovieBoxSubject.toMovie(): Movie? {
         year = yearValue.take(4).takeIf { it.isNotBlank() && it != "null" },
         posterUrl = poster,
         provider = Provider.MovieBox,
+        episodeCount = maxOf(episodeCount, maxEp, totalEpisode, latestEpisode),
     )
 }
 

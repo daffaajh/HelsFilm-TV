@@ -59,6 +59,14 @@ data class RealtimeEvent(
     val isSeries: Boolean? = null,
     val autoPlay: Boolean = false,
     val session: HandoffSession? = null,
+    /** Remote TV command fields (`remote_control`). */
+    val command: String = "",
+    val deltaMs: Long = 0L,
+    /** Watch Party sync fields (`watch_party_sync`). */
+    val code: String = "",
+    val action: String = "",
+    val positionMs: Long = 0L,
+    val memberCount: Int? = null,
 ) {
     /**
      * [PlaybackConflict] means another device now owns the account's single
@@ -74,6 +82,8 @@ data class RealtimeEvent(
         SessionRevoked,
         LibraryUpdated,
         HistoryUpdated,
+        RemoteControl,
+        WatchPartySync,
         Unknown,
     }
 }
@@ -370,6 +380,10 @@ object RealtimeHub {
             "presence" -> RealtimeEvent.Type.Presence
             "library-updated", "libraryupdated" -> RealtimeEvent.Type.LibraryUpdated
             "history-updated", "historyupdated" -> RealtimeEvent.Type.HistoryUpdated
+            "remote-control", "remotecontrol", "playback-remote", "remote" ->
+                RealtimeEvent.Type.RemoteControl
+            "watch-party-sync", "watchpartysync", "watch-party" ->
+                RealtimeEvent.Type.WatchPartySync
             else -> RealtimeEvent.Type.Unknown
         }
         val session = parseSession(root)
@@ -406,6 +420,12 @@ object RealtimeHub {
                 ?: session?.isSeries,
             autoPlay = root.bool("autoPlay", "auto_play") == true,
             session = session,
+            command = root.text("command", "cmd"),
+            deltaMs = root.long("deltaMs", "delta_ms", "delta"),
+            code = root.text("code", "roomCode", "room_code"),
+            action = root.text("action"),
+            positionMs = root.long("positionMs", "position_ms", "position"),
+            memberCount = root.intOrNull("memberCount", "member_count"),
         )
     }
 

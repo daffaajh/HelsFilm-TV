@@ -90,7 +90,14 @@ interface PlayerController {
         get() = 1f
         set(value) {}
 
-    /** Keeps audio playing when the app is backgrounded (iOS). No-op by default. */
+    /** Keeps audio playing when the app is backgrounded (Plus). */
+    var backgroundAudioEnabled: Boolean
+        get() = false
+        set(value) {
+            setBackgroundAudioEnabled(value)
+        }
+
+    /** Keeps audio playing when the app is backgrounded. No-op by default. */
     fun setBackgroundAudioEnabled(enabled: Boolean) {}
 
     /** Selects an embedded audio track by [AudioTrackOption.id]. */
@@ -121,6 +128,13 @@ object PlayerPrefs {
     fun saveSpeed(speed: Float) {
         AppStorage.putString(SPEED_KEY, speed.toString())
     }
+}
+
+/** Hook registered by the active platform player so [onAppBackgrounded] can pause it when background audio is off. */
+internal var activePlayerBackgroundCallback: (() -> Unit)? = null
+
+internal fun notifyPlayerBackgrounded() {
+    activePlayerBackgroundCallback?.invoke()
 }
 
 @Composable

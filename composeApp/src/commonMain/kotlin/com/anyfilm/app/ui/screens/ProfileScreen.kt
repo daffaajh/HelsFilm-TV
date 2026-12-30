@@ -102,9 +102,10 @@ import kotlinx.coroutines.launch
 // restarts. Region and DNS keys come from the code that reads them, so the
 // picker and its consumer can never drift apart.
 private const val KEY_PROVIDER = "pref_active_provider"
+private const val KEY_SMART_DOWNLOADS_WIFI = "pref_smart_downloads_wifi"
 
 /** Version of this build, compared with the backend's latest version. */
-private const val CURRENT_APP_VERSION = "1.03.00"
+private const val CURRENT_APP_VERSION = "1.04.01"
 
 /** Platform string stored for devices registered by this app. */
 private val DEVICE_PLATFORM: String get() = devicePlatform()
@@ -185,6 +186,9 @@ fun ProfileScreen(
     var storageOptions by remember { mutableStateOf(emptyList<StorageOption>()) }
     var activeStorageId by remember { mutableStateOf("") }
     var storageRefreshKey by remember { mutableStateOf(0) }
+    var smartDownloadsEnabled by remember {
+        mutableStateOf(AppStorage.getString(KEY_SMART_DOWNLOADS_WIFI) == "1")
+    }
     LaunchedEffect(entries.size, active.size, storageRefreshKey) {
         if (DownloadStorageManager.isSupported) {
             storageOptions = runCatching { DownloadStorageManager.listOptions() }.getOrDefault(emptyList())
@@ -553,6 +557,63 @@ fun ProfileScreen(
 
         // ── Info Penyimpanan ───────────────────────────────────────────────
         SmallSectionLabel("Info Penyimpanan")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvClickable(focusScale = 1.01f, onClickLabel = "Smart Downloads Wi-Fi") {
+                    if (!isPlus) {
+                        planDialogOpen = true
+                    } else {
+                        val next = !smartDownloadsEnabled
+                        smartDownloadsEnabled = next
+                        AppStorage.putString(KEY_SMART_DOWNLOADS_WIFI, if (next) "1" else "0")
+                    }
+                }
+                .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "Smart Downloads (Wi-Fi)",
+                    style = EditorialType.bodySm.copy(fontWeight = FontWeight.SemiBold),
+                    color = TvFocusWhite,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = if (isPlus) {
+                        "Otomatis unduh episode berikutnya saat di Wi-Fi"
+                    } else {
+                        "Khusus HelsFilm Plus · Unduh episode berikutnya di Wi-Fi"
+                    },
+                    style = EditorialType.caption,
+                    color = TvCinemaMuted,
+                )
+            }
+            Spacer(Modifier.width(Spacing.md))
+            val activeSmart = isPlus && smartDownloadsEnabled
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (activeSmart) Color(0xFF2563EB).copy(alpha = 0.22f) else TvCinemaCardRaised)
+                    .border(
+                        1.dp,
+                        if (activeSmart) Color(0xFF3B82F6) else TvCinemaStrokeMed,
+                        CircleShape,
+                    )
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = when {
+                        !isPlus -> "PLUS"
+                        activeSmart -> "AKTIF"
+                        else -> "MATI"
+                    },
+                    style = EditorialType.caption.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
+                    color = if (activeSmart) Color(0xFF60A5FA) else TvCinemaMuted,
+                )
+            }
+        }
+        HorizontalDivider(color = TvCinemaStroke)
         SettingRow("Download tersimpan", "${entries.size} judul · ${formatBytes(totalBytes)}")
         if (active.isNotEmpty()) {
             SettingRow("Unduhan berjalan", "${active.size} aktif")
@@ -794,6 +855,8 @@ private data class AccountDevice(
     val name: String,
     val platform: String,
     val online: Boolean,
+    val supportsTv: Boolean = false,
+    val activeTitle: String? = null,
 )
 
 /**
@@ -824,6 +887,7 @@ private fun AccountScreen(
     var refreshKey by remember { mutableStateOf(0) }
     var confirmDeleteAccount by remember { mutableStateOf(false) }
     var pairDialogOpen by remember { mutableStateOf(false) }
+    var remoteTarget by remember { mutableStateOf<AccountDevice?>(null) }
 
     var currentPasswordInput by remember { mutableStateOf("") }
     var newPasswordInput by remember { mutableStateOf("") }
@@ -950,6 +1014,8 @@ private fun AccountScreen(
                     name = device.name.ifBlank { "Perangkat" },
                     platform = device.platform,
                     online = device.online,
+                    supportsTv = device.supportsTv,
+                    activeTitle = device.activeTitle,
                 )
             }
         } catch (cancelled: CancellationException) {
@@ -1108,9 +1174,16 @@ private fun AccountScreen(
             devices.forEach { device ->
                 Spacer(Modifier.height(Spacing.sm))
                 val isCurrent = device.id == deviceId
+                val isOnlineTv = !isCurrent && device.online &&
+                    (device.supportsTv || device.platform.contains("tv", ignoreCase = true))
                 AccountDeviceRow(
                     device = device,
                     isCurrent = isCurrent,
+                    onRemoteClick = if (isOnlineTv) {
+                        { remoteTarget = device }
+                    } else {
+                        null
+                    },
                     onLogout = if (isCurrent) null else {
                         {
                             if (!accountBusy) {
@@ -1228,6 +1301,13 @@ private fun AccountScreen(
                 pairDialogOpen = false
                 refreshKey += 1
             },
+        )
+    }
+
+    remoteTarget?.let { target ->
+        MiniRemoteTvDialog(
+            device = target,
+            onDismiss = { remoteTarget = null },
         )
     }
 
@@ -1436,14 +1516,15 @@ private fun UpdateNotice() {
     HorizontalDivider(color = TvCinemaStroke)
 }
 
-/** Paired device card with online dot, TV/HP platform badge, and per-device logout. */
+/** Paired device card with online dot, TV/HP platform badge, activeTitle, Remote TV, and per-device logout. */
 @Composable
 private fun AccountDeviceRow(
     device: AccountDevice,
     isCurrent: Boolean,
+    onRemoteClick: (() -> Unit)? = null,
     onLogout: (() -> Unit)?,
 ) {
-    val isTvDevice = device.platform.contains("tv", ignoreCase = true)
+    val isTvDevice = device.platform.contains("tv", ignoreCase = true) || device.supportsTv
     val cardShape = RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
@@ -1501,9 +1582,36 @@ private fun AccountDeviceRow(
                 style = EditorialType.caption,
                 color = if (device.online) Success else TvCinemaMuted,
             )
+            if (!device.activeTitle.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Sedang memutar: ${device.activeTitle}",
+                    style = EditorialType.caption.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color(0xFF3B82F6),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (onRemoteClick != null) {
+            Spacer(Modifier.width(Spacing.sm))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF2563EB).copy(alpha = 0.18f))
+                    .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                    .tvClickable(focusScale = 1.06f, onClick = onRemoteClick)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = "Remote TV",
+                    style = EditorialType.caption.copy(fontWeight = FontWeight.Bold),
+                    color = Color(0xFF60A5FA),
+                )
+            }
         }
         if (onLogout != null) {
-            Spacer(Modifier.width(Spacing.md))
+            Spacer(Modifier.width(Spacing.sm))
             Text(
                 text = "Keluar",
                 style = EditorialType.button,
@@ -1513,6 +1621,157 @@ private fun AccountDeviceRow(
                     .padding(horizontal = Spacing.xs, vertical = Spacing.xxs),
             )
         }
+    }
+}
+
+/** Sleek Mini Remote TV dialog for controlling playback on an online paired TV. */
+@Composable
+private fun MiniRemoteTvDialog(
+    device: AccountDevice,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var sending by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+
+    fun send(label: String, command: String, deltaMs: Long = 0L) {
+        if (sending) return
+        scope.launch {
+            sending = true
+            feedback = "Mengirim $label…"
+            try {
+                val ok = SharedBackendClient.sendRemoteCommand(device.id, command, deltaMs)
+                feedback = if (ok) "Perintah \"$label\" terkirim ✓" else "TV tidak merespons perintah."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                feedback = friendlyErrorMessage(e.message.orEmpty())
+            } finally {
+                sending = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = TvCinemaCard,
+        title = {
+            Column {
+                Text(
+                    text = "REMOTE TV",
+                    style = EditorialType.labelBlack,
+                    color = Color(0xFF3B82F6),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = device.name,
+                    style = EditorialType.headlineSm.copy(fontWeight = FontWeight.Bold),
+                    color = TvFocusWhite,
+                )
+                if (!device.activeTitle.isNullOrBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Sedang memutar: ${device.activeTitle}",
+                        style = EditorialType.caption,
+                        color = Color(0xFF60A5FA),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                ) {
+                    RemoteActionTile(
+                        label = "-10s",
+                        enabled = !sending,
+                        modifier = Modifier.weight(1f),
+                    ) { send("-10s", "seek_delta", -10_000L) }
+                    RemoteActionTile(
+                        label = "Play / Pause",
+                        emphasized = true,
+                        enabled = !sending,
+                        modifier = Modifier.weight(1.4f),
+                    ) { send("Play / Pause", "toggle") }
+                    RemoteActionTile(
+                        label = "+10s",
+                        enabled = !sending,
+                        modifier = Modifier.weight(1f),
+                    ) { send("+10s", "seek_delta", 10_000L) }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                ) {
+                    RemoteActionTile(
+                        label = "‹ Prev Ep",
+                        enabled = !sending,
+                        modifier = Modifier.weight(1f),
+                    ) { send("Prev Ep", "prev_ep") }
+                    RemoteActionTile(
+                        label = "Next Ep ›",
+                        enabled = !sending,
+                        modifier = Modifier.weight(1f),
+                    ) { send("Next Ep", "next_ep") }
+                }
+                feedback?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = EditorialType.caption,
+                        color = if (msg.contains("✓")) Success else TvCinemaMuted,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Text(
+                text = "Tutup",
+                style = EditorialType.button,
+                color = TvFocusWhite,
+                modifier = Modifier
+                    .tvClickable(focusScale = 1.06f, onClick = onDismiss)
+                    .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+            )
+        },
+    )
+}
+
+@Composable
+private fun RemoteActionTile(
+    label: String,
+    enabled: Boolean,
+    emphasized: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .clip(shape)
+            .background(if (emphasized) Color(0xFF2563EB) else TvCinemaCardRaised)
+            .border(
+                1.dp,
+                if (emphasized) Color(0xFF60A5FA) else TvCinemaStrokeMed,
+                shape,
+            )
+            .tvClickable(enabled = enabled, shape = shape, focusScale = 1.04f, onClick = onClick)
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = EditorialType.caption.copy(fontWeight = FontWeight.Bold),
+            color = TvFocusWhite,
+            maxLines = 1,
+        )
     }
 }
 

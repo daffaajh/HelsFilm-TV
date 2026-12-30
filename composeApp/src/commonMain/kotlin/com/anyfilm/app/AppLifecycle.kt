@@ -11,6 +11,7 @@ import com.anyfilm.app.data.backend.SharedBackendClient
  * coming back reconnects and resumes the 10-second heartbeat.
  */
 fun onAppBackgrounded() {
+    notifyPlayerBackgrounded()
     if (SharedBackendClient.isLoggedIn) RealtimeHub.goOffline()
 }
 

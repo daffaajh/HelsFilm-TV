@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anyfilm.app.data.Movie
 import com.anyfilm.app.data.Provider
+import com.anyfilm.app.data.SyncService
 import com.anyfilm.app.data.WatchEntry
 import com.anyfilm.app.data.provider.MovieBoxSection
 import com.anyfilm.app.theme.AppFontFamily
@@ -77,6 +78,8 @@ import com.anyfilm.app.ui.components.NetworkImage
 import com.anyfilm.app.ui.components.PlayMark
 import com.anyfilm.app.ui.components.friendlyErrorMessage
 import com.anyfilm.app.ui.screens.HomeBlockKind
+import com.anyfilm.app.ui.screens.NewEpisodePillBadge
+import com.anyfilm.app.ui.screens.hasNewEpisodeBadge
 import com.anyfilm.app.ui.screens.homeBlocks
 import com.anyfilm.app.ui.screens.prioritized
 import kotlinx.coroutines.flow.collectLatest
@@ -824,6 +827,10 @@ private fun TvPosterCard(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val watchlistIds = remember(SyncService.libraryVersion, SyncService.watchlistIds.size) {
+        SyncService.watchlistIds.toSet()
+    }
+    val showNewEpBadge = hasNewEpisodeBadge(movie, watchlistIds)
     Box(
         modifier = modifier
             .width(PosterWidth)
@@ -853,6 +860,13 @@ private fun TvPosterCard(
             )
         } else {
             PlayMark(Modifier.size(34.dp), tint = Slate)
+        }
+        if (showNewEpBadge) {
+            NewEpisodePillBadge(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp),
+            )
         }
         Box(
             modifier = Modifier
@@ -1138,6 +1152,10 @@ private fun TvGridTile(
     onFocused: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val watchlistIds = remember(SyncService.libraryVersion, SyncService.watchlistIds.size) {
+        SyncService.watchlistIds.toSet()
+    }
+    val showNewEpBadge = hasNewEpisodeBadge(movie, watchlistIds)
     Column(modifier = modifier) {
         Box(
             modifier = Modifier
@@ -1165,6 +1183,13 @@ private fun TvGridTile(
                 )
             } else {
                 PlayMark(Modifier.size(30.dp), tint = Slate)
+            }
+            if (showNewEpBadge) {
+                NewEpisodePillBadge(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp),
+                )
             }
         }
         Spacer(Modifier.height(7.dp))

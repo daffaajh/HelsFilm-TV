@@ -109,7 +109,7 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
     private var preferredHeight: Int = 0
     private var desiredRate: Float = 1f
     private var brightnessOverride: Float? = null
-    private var backgroundAudioEnabled: Boolean = false
+    private var _backgroundAudioEnabled: Boolean = false
     private var released: Boolean = false
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var dialogBoostDesired: Boolean = false
@@ -124,8 +124,11 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
     private var stoppedByUser: Boolean = false
     private val retryRunnable = Runnable { retryNow() }
 
+    private val backgroundHook: () -> Unit = { onAppBackgrounded() }
+
     init {
         player.addListener(this)
+        activePlayerBackgroundCallback = backgroundHook
     }
 
     internal fun setMedia(url: String, headers: Map<String, String>) {
@@ -491,12 +494,27 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
         }
 
     /**
-     * ExoPlayer keeps rendering while the Activity is stopped (the wake mode
-     * keeps the CPU alive and audio focus is handled by the player), so the
-     * background audio toggle only records the preference.
+     * When true, leaving the app keeps ExoPlayer playing audio in the
+     * background instead of pausing in [onAppBackgrounded].
      */
+    override var backgroundAudioEnabled: Boolean
+        get() = _backgroundAudioEnabled
+        set(value) {
+            _backgroundAudioEnabled = value
+            PipState.backgroundAudio = value
+        }
+
     override fun setBackgroundAudioEnabled(enabled: Boolean) {
         backgroundAudioEnabled = enabled
+    }
+
+    internal fun onAppBackgrounded() {
+        if (released || _backgroundAudioEnabled) return
+        val inPip = currentActivity()?.isInPictureInPictureMode == true
+        if (inPip) return
+        if (state.isPlaying || player.playWhenReady) {
+            pause()
+        }
     }
 
     override fun selectAudioTrack(id: String) {
@@ -592,6 +610,10 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
     internal fun release() {
         if (released) return
         released = true
+        if (activePlayerBackgroundCallback === backgroundHook) {
+            activePlayerBackgroundCallback = null
+        }
+        PipState.backgroundAudio = false
         runCatching {
             loudnessEnhancer?.enabled = false
             loudnessEnhancer?.release()
