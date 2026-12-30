@@ -504,10 +504,6 @@ internal class AndroidPlayerController(context: Context) : PlayerController, Pla
             PipState.backgroundAudio = value
         }
 
-    override fun setBackgroundAudioEnabled(enabled: Boolean) {
-        backgroundAudioEnabled = enabled
-    }
-
     internal fun onAppBackgrounded() {
         if (released || _backgroundAudioEnabled) return
         val inPip = currentActivity()?.isInPictureInPictureMode == true

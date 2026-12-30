@@ -93,12 +93,7 @@ interface PlayerController {
     /** Keeps audio playing when the app is backgrounded (Plus). */
     var backgroundAudioEnabled: Boolean
         get() = false
-        set(value) {
-            setBackgroundAudioEnabled(value)
-        }
-
-    /** Keeps audio playing when the app is backgrounded. No-op by default. */
-    fun setBackgroundAudioEnabled(enabled: Boolean) {}
+        set(value) {}
 
     /** Selects an embedded audio track by [AudioTrackOption.id]. */
     fun selectAudioTrack(id: String) {}
