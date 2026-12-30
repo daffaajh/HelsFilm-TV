@@ -3199,13 +3199,6 @@ private fun mergeDubOptions(current: List<DubOption>, extrasDubs: List<MovieBoxD
                 ),
             )
         }
-
-        if (planDialogOpen) {
-            PlanVoucherDialog(
-                onDismiss = { planDialogOpen = false },
-                onRedeemed = { planDialogOpen = false },
-            )
-        }
     }
     return result
 }
